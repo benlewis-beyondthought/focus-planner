@@ -1,0 +1,134 @@
+[
+  {
+    "name": "get_plan",
+    "description": "Read the plan from the user's Focus app: the current time, the running session, each day's blocks, finish time (when the user wants to stop) and free time until then, the inbox (new tasks without an estimate, and unfinished tasks from earlier days), and what is known about the user's estimates by type of work. Call this before any planning.",
+    "annotations": { "title": "Read the plan", "readOnlyHint": true, "openWorldHint": false },
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "date": { "type": "string", "description": "First day, as YYYY-MM-DD, \"today\" or \"tomorrow\". Default: today." },
+        "days": { "type": "integer", "minimum": 1, "maximum": 14, "description": "How many days to read. Default: 1." }
+      }
+    }
+  },
+  {
+    "name": "check_plan",
+    "description": "Try a plan for a day or a whole week, without saving it. Takes the same arguments as save_plan. Returns the days as they would look, with the block lengths and times that Focus works out, and warnings. Call this before you show the user a plan.",
+    "annotations": { "title": "Check a plan", "readOnlyHint": true, "openWorldHint": false },
+    "inputSchema": { "$ref": "PLAN" }
+  },
+  {
+    "name": "save_plan",
+    "description": "Write a plan for a day or a whole week to the Focus app. Only after the user has seen this plan and approved it. Everything is saved, or nothing: one mistake stops the whole plan and the error says what to fix. Focus adds breaks to each task, so give an estimate in sessions, not a length.",
+    "annotations": { "title": "Save the plan", "readOnlyHint": false, "destructiveHint": true, "idempotentHint": false, "openWorldHint": false },
+    "inputSchema": { "$ref": "PLAN" }
+  },
+  {
+    "name": "add_to_inbox",
+    "description": "Put new tasks in the Focus inbox, without an estimate or a time. Use it for tasks that come up during a session, or that the user wants to keep but not plan yet.",
+    "annotations": { "title": "Add to the inbox", "readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false },
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "properties": {
+              "title": { "type": "string", "maxLength": 120 },
+              "type": { "type": "string", "enum": ["Client deliverable", "Research", "Writing", "Building", "Planning", "Admin"] },
+              "note": { "type": "string", "maxLength": 1000 },
+              "link": { "type": "string", "description": "A web address, such as the email or ticket it came from." }
+            },
+            "required": ["title"]
+          }
+        }
+      },
+      "required": ["items"]
+    }
+  },
+  {
+    "name": "update_task",
+    "description": "Change one block: its name, note, link or estimate, or record its outcome or why it missed its estimate. An estimate can change only before the task starts. To change its time or day, use save_plan with \"move\".",
+    "annotations": { "title": "Change a task", "readOnlyHint": false, "destructiveHint": true, "openWorldHint": false },
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "The block's id, from get_plan." },
+        "title": { "type": "string", "maxLength": 120 },
+        "note": { "type": "string", "maxLength": 1000 },
+        "link": { "type": "string" },
+        "type": { "type": "string", "enum": ["Client deliverable", "Research", "Writing", "Building", "Planning", "Admin"] },
+        "sessions": { "type": "integer", "minimum": 1, "maximum": 12 },
+        "interval": { "type": "string", "enum": ["25/5", "50/10", "90/15"] },
+        "minutes": { "type": "integer", "description": "Length of a block that is not a task." },
+        "low_confidence": { "type": "boolean" },
+        "reason": { "type": "string", "enum": ["harder", "grew", "interrupted", "distracted", "easier", "smaller", "padded"], "description": "Why a finished task took much more time than estimated (harder, grew, interrupted, distracted) or much less (easier, smaller, padded: extra time was added). Only what the user said; never guess." },
+        "outcome": { "type": "string", "enum": ["finished", "carried_over", "abandoned"], "description": "carried_over puts an unfinished task in the inbox. abandoned drops it." }
+      },
+      "required": ["id"]
+    }
+  },
+  {
+    "name": "control_session",
+    "description": "Start, pause or resume a session in the Focus app. Only when the user asks for it.",
+    "annotations": { "title": "Start or pause a session", "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false },
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "action": { "type": "string", "enum": ["start", "pause", "resume"] },
+        "id": { "type": "string", "description": "The task to start. Default: the next one today." }
+      },
+      "required": ["action"]
+    }
+  },
+  {
+    "name": "set_finish_time",
+    "description": "Save when the user wants to stop working on one or more days. Only a time the user gave, never a guess. Focus uses it again on the same weekday, so do not change it for a single task in the evening: plan that task with its own start time instead.",
+    "annotations": { "title": "Set the finish time", "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false },
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "time": { "type": "string", "description": "As 15:00, or \"none\" for no set time." },
+        "dates": { "type": "array", "items": { "type": "string" }, "description": "Days, as YYYY-MM-DD, \"today\" or \"tomorrow\". Default: today." }
+      },
+      "required": ["time"]
+    }
+  },
+  {
+    "name": "get_review",
+    "description": "Read the numbers for a weekly review: estimated and actual focus time by type of work, repeated patterns, focus time and time balance per day, how far tasks missed on average, why they missed, and carried-over and abandoned tasks.",
+    "annotations": { "title": "Read the week's numbers", "readOnlyHint": true, "openWorldHint": false },
+    "inputSchema": {
+      "type": "object",
+      "properties": { "week_of": { "type": "string", "description": "Any day of the week, as YYYY-MM-DD. Default: this week." } }
+    }
+  },
+  {
+    "name": "get_history",
+    "description": "Read how tasks really went, to learn from: for each task its estimate, actual focus time, planned and real start, pauses, outcome and the reason it missed; the time balance of each day; changes to the plan; and accuracy by type of work, size of estimate, time of day and pauses, already worked out. Use it to investigate why estimates are off or where the user struggles.",
+    "annotations": { "title": "Read the history", "readOnlyHint": true, "openWorldHint": false },
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "from": { "type": "string", "description": "First day, as YYYY-MM-DD. Default: four weeks before the last day." },
+        "to": { "type": "string", "description": "Last day, as YYYY-MM-DD. Default: today." },
+        "type": { "type": "string", "enum": ["Client deliverable", "Research", "Writing", "Building", "Planning", "Admin"], "description": "Only this type of work." }
+      }
+    }
+  },
+  {
+    "name": "set_estimate_correction",
+    "description": "Save a correction factor for one type of work, for example 1.5 when Writing takes 1.5 times the estimate. Leave out the factor to remove it. Only after the user agrees.",
+    "annotations": { "title": "Correct estimates", "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false },
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "type": { "type": "string", "enum": ["Client deliverable", "Research", "Writing", "Building", "Planning", "Admin"] },
+        "factor": { "type": "number", "minimum": 0.3, "maximum": 3 }
+      },
+      "required": ["type"]
+    }
+  }
+]

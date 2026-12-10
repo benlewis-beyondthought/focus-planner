@@ -1,0 +1,5 @@
+{
+  "mcpServers": {
+    "focus": { "command": "${CLAUDE_PLUGIN_ROOT}/connector/FocusConnector.exe", "args": [] }
+  }
+}

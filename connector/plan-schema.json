@@ -1,0 +1,39 @@
+{
+  "type": "object",
+  "properties": {
+    "date": { "type": "string", "description": "The day for new blocks that have no date of their own, as YYYY-MM-DD, \"today\" or \"tomorrow\". Default: today." },
+    "add": {
+      "type": "array",
+      "description": "New blocks. Events are placed first, then blocks with a start, then the rest in the order given, each in the next free slot.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "kind": { "type": "string", "enum": ["task", "reactive", "rest", "event"], "description": "task: focused work, estimated in sessions (default). reactive: email, messages, calls. event: a meeting already in the user's calendar." },
+          "title": { "type": "string", "maxLength": 120 },
+          "date": { "type": "string", "description": "The day for this block, as YYYY-MM-DD. Use it to plan several days, such as a whole week, in one call." },
+          "start": { "type": "string", "description": "24-hour time, such as 9:30. Required for an event. Leave out to use the next free slot." },
+          "type": { "type": "string", "enum": ["Client deliverable", "Research", "Writing", "Building", "Planning", "Admin"], "description": "Type of work. Required for a task." },
+          "sessions": { "type": "integer", "minimum": 1, "maximum": 12, "description": "The estimate. Required for a new task." },
+          "interval": { "type": "string", "enum": ["25/5", "50/10", "90/15"], "description": "Session and break length. Default 25/5; deep work suits 50/10 or 90/15." },
+          "low_confidence": { "type": "boolean", "description": "Needed for more than 6 sessions, when the task cannot be split." },
+          "corrected": { "type": "boolean", "description": "True when you multiplied the estimate by the saved correction for this type." },
+          "minutes": { "type": "integer", "minimum": 5, "maximum": 720, "description": "Length of a block that is not a task." },
+          "from": { "type": "string", "description": "The id of an inbox item or a carried-over task that this plans. A carried-over task keeps its first estimate." },
+          "event_id": { "type": "string", "description": "The calendar's id for an event. Sending the same id again updates that block." },
+          "note": { "type": "string", "maxLength": 1000, "description": "The next action or context, shown when the user picks the block. Keep it short." },
+          "link": { "type": "string", "description": "A web address to open from the block, such as the email, document or ticket." }
+        }
+      }
+    },
+    "move": {
+      "type": "array",
+      "description": "Blocks that go to another time or day.",
+      "items": {
+        "type": "object",
+        "properties": { "id": { "type": "string" }, "date": { "type": "string" }, "start": { "type": "string", "description": "Leave out to use the next free slot." } },
+        "required": ["id"]
+      }
+    },
+    "remove": { "type": "array", "description": "Ids of blocks to delete. Only blocks that have not started.", "items": { "type": "string" } }
+  }
+}

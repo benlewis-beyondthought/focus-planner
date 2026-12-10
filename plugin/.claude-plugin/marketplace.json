@@ -1,0 +1,8 @@
+{
+  "name": "focus-planner",
+  "description": "Plan your day with Claude in the Focus app",
+  "owner": { "name": "Focus Planner" },
+  "plugins": [
+    { "name": "focus", "source": "./plugins/focus", "description": "Plan and review your time blocks in the Focus app, from any chat" }
+  ]
+}

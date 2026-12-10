@@ -1,0 +1,9 @@
+# Everything here is built by build.ps1
+/bin/
+/plugin/plugins/focus/connector/
+
+# Personal settings
+.claude/settings.local.json
+.vs/
+.vscode/
+*.user
