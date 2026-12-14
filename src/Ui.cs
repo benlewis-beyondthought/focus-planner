@@ -52,8 +52,7 @@ namespace FocusPlanner
         public static string Hover { get { return now["Hover"]; } }
         public const string Clear = "#00ffffff";
 
-        /// <summary>An announcement fills the pill with its own colour, with white text on it.</summary>
-        public const string LoudBlue = "#3d68ea", LoudGreen = "#1e7f47", LoudAmber = "#ad620a", White = "#ffffff";
+        public const string White = "#ffffff";
 
         /// <summary>A faint part, such as the track of a ring: black or white, let through a little.</summary>
         public static Brush Faint(double alpha) { return Tint(Dark ? Colors.White : Colors.Black, alpha); }
@@ -66,7 +65,7 @@ namespace FocusPlanner
         public static readonly FontFamily Display = new FontFamily("Inter, Segoe UI Variable Display, Segoe UI");
         static readonly Dictionary<string, SolidColorBrush> brushes = new Dictionary<string, SolidColorBrush>();
 
-        public const string IconStats = "M3 11V8M7 11V3M11 11V6", IconPlus = "M7 3v8M3 7h8", IconMinus = "M3 7h8", IconCheck12 = "M2.5 6.5l2.5 2.5 4.5-5.5", IconCheck14 = "M3 7.5l2.5 2.5L11 4",
+        public const string IconStats = "M3 11V8M7 11V3M11 11V6", IconPlus = "M7 3v8M3 7h8", IconMinus = "M3 7h8", IconCross = "M4 4l6 6M10 4l-6 6", IconCheck12 = "M2.5 6.5l2.5 2.5 4.5-5.5", IconCheck14 = "M3 7.5l2.5 2.5L11 4",
             IconPause14 = "M5 3.5v7M9 3.5v7", IconPlay14 = "M4.5 3.2v7.6L10.8 7z", IconBack14 = "M8.5 3.5L5 7l3.5 3.5", IconForward14 = "M5.5 3.5L9 7l-3.5 3.5", IconWarn12 = "M6 1.5l4.5 8.5h-9zM6 5v2";
 
         public static SolidColorBrush B(string hex)

@@ -15,7 +15,7 @@ namespace FocusPlanner
         public bool Dark;
 
         /// <summary>The widest pill, with room around it.</summary>
-        const double Need = 360;
+        const double Need = 400;
 
         public static IntPtr Handle { get { return FindWindow("Shell_TrayWnd", null); } }
         static Taskbar last;

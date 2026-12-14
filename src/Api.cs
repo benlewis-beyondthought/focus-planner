@@ -44,6 +44,8 @@ namespace FocusPlanner
                 case "add_to_inbox": return Inbox(e, a);
                 case "update_task": return Update(e, a);
                 case "control_session": return Session(e, a);
+                case "set_time_wasting_sites": return SetSites(e, a);
+                case "end_day": return EndDay(e, a);
                 case "get_review": return Review(e, a);
                 case "get_history": return History(e, a);
                 case "set_finish_time": return SetFinish(e, a);
@@ -62,7 +64,10 @@ namespace FocusPlanner
             r["now"] = Clock.Now.ToString("dddd yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
             if (Planner.UsualStart(e.D) >= 0) r["usual_start"] = Fmt.Time(Planner.UsualStart(e.D));
             r["session"] = Now(e);
-            r["inbox"] = Planner.Inbox(e.D, Clock.Today).Select(b => Item(e, b)).ToList();
+            // What could be planned on the last of these days, so that today's unfinished tasks are there for tomorrow.
+            string last = Clock.Day(Clock.Parse(date).AddDays(days - 1));
+            r["inbox"] = Planner.Inbox(e.D, string.CompareOrdinal(last, Clock.Today) > 0 ? last : Clock.Today).Select(b => Item(e, b)).ToList();
+            if (e.D.sites.Count > 0) r["time_wasting_sites"] = e.D.sites;
             r["days"] = Enumerable.Range(0, days).Select(i => DayOf(e, Clock.Day(Clock.Parse(date).AddDays(i)))).ToList();
             r["estimating"] = Planner.Types.Select(t => Estimating(e, t)).ToList();
             return r;
@@ -71,7 +76,9 @@ namespace FocusPlanner
         static Map Now(Engine e)
         {
             var m = new Map();
-            m["state"] = e.R.phase == "focus" && e.Paused ? "paused" : e.R.phase;
+            m["state"] = e.AnyPause ? "paused" : e.R.phase;
+            if (e.AnyPause) m["paused_minutes"] = Math.Floor(e.PausedFor / 60);
+            if (e.R.hold) m["pauses_after_break"] = true;
             if (e.R.phase == "idle") return m;
             var b = e.Current;
             if (b != null) { m["task_id"] = b.id; m["task"] = b.title; }
@@ -106,6 +113,9 @@ namespace FocusPlanner
             m["focus_planned_minutes"] = Planner.PlannedFocus(e.D, date);
             m["focus_done_minutes"] = Math.Round(Planner.ActualFocus(e.D, date));
             m["balance_minutes"] = Math.Round(Planner.Balance(e.D, date));
+            PausesOf(e, date, m);
+            var wasted = Planner.WastedOn(e.D, date).Where(x => x.Value >= 1).ToDictionary(x => x.Key, x => (object)Math.Floor(x.Value));
+            if (wasted.Count > 0) { m["wasted_minutes"] = Planner.Wasted(e.D, date); m["wasted_by_site"] = wasted; }
             double accuracy = Planner.DayAccuracy(e.D, date);
             if (accuracy > 0) m["accuracy"] = Math.Round(accuracy, 2);
             int finish = Planner.Finish(e.D, date);
@@ -122,6 +132,14 @@ namespace FocusPlanner
             }
             else if (string.CompareOrdinal(date, Clock.Today) >= 0) m["finish"] = "not set: ask the user until when";
             return m;
+        }
+
+        static void PausesOf(Engine e, string date, Map m)
+        {
+            var pauses = Planner.Pauses(e.D, date);
+            if (pauses.Count == 0) return;
+            m["paused_minutes"] = Math.Floor(Planner.Paused(e.D, date));
+            m["pauses"] = pauses.Select(p => Fmt.Time((int)p.from) + "-" + Fmt.Time((int)p.to)).ToList();
         }
 
         /// <summary>The free time that Claude may plan: never after the finish time, nor before the user starts.</summary>
@@ -181,6 +199,11 @@ namespace FocusPlanner
             if (rows.Count > 0) r["all_focus_work"] = Row("All", rows.Sum(x => x.tasks), rows.Sum(x => x.est), rows.Sum(x => x.actual));
             r["patterns"] = Planner.Patterns(e.D, now).Select(p => new Map { { "type", p.type }, { "factor", p.ratio }, { "weeks", p.weeks }, { "says", Planner.PatternClaim(p) }, { "corrected", e.D.corrections.ContainsKey(p.type) } }).ToList();
             r["days"] = Planner.WeekDays(e.D, now).Select(d => new Map { { "day", d.date.ToString("ddd d MMM", CultureInfo.InvariantCulture) }, { "focus_minutes", Math.Round(d.actual) }, { "planned_minutes", d.planned }, { "balance_minutes", Math.Round(Planner.Balance(e.D, Clock.Day(d.date))) } }).ToList();
+            double paused = Math.Floor(Planner.WeekDays(e.D, now).Sum(d => d.paused)), before = Math.Floor(Planner.WeekDays(e.D, monday.AddDays(-7)).Sum(d => d.paused));
+            if (paused > 0 || before > 0) { r["paused_minutes"] = paused; r["paused_minutes_week_before"] = before; }
+            var wasted = Planner.WastedInWeek(e.D, monday);
+            double lastWeek = Planner.WastedInWeek(e.D, monday.AddDays(-7)).Sum(x => x.Value);
+            if (wasted.Count > 0 || lastWeek > 0) { r["wasted_minutes"] = wasted.Sum(x => x.Value); r["wasted_minutes_week_before"] = lastWeek; r["wasted_by_site"] = wasted.ToDictionary(x => x.Key, x => (object)x.Value); }
             r["carried_over"] = week.Where(b => b.status == Status.Carried).Select(b => b.title).ToList();
             r["abandoned"] = week.Where(b => b.status == Status.Abandoned).Select(b => b.title).ToList();
             double miss = Planner.AverageMiss(e.D, monday), was = Planner.AverageMiss(e.D, monday.AddDays(-7));
@@ -444,11 +467,38 @@ namespace FocusPlanner
             }
             else if (act == "pause" || act == "resume")
             {
-                if (e.R.phase != "focus") throw new ApiError("No session is running.");
-                if ((act == "pause") == e.R.running) e.Toggle();
+                bool stop = act == "pause";
+                if (stop && e.R.phase == "idle" && Planner.Unfinished(e.D, Clock.Today).Count == 0) throw new ApiError("There is nothing to pause.");
+                // In a break, the pause comes after it.
+                if (stop != (e.R.phase == "break" ? e.R.hold : e.AnyPause)) e.Toggle();
             }
             else throw new ApiError("The action must be start, pause or resume.");
             return Now(e);
+        }
+
+        static object SetSites(Engine e, Map a)
+        {
+            if (!a.ContainsKey("sites")) throw new ApiError("\"sites\" is missing.");
+            var sites = List(a, "sites").Select(o => new KeyValuePair<object, string>(o, SiteWatch.Host(o as string))).ToList();
+            foreach (var s in sites) if (s.Value == null) throw new ApiError(NoGo + "\"" + s.Key + "\" is not a site, such as x.com.");
+            e.SetSites(sites.Select(s => s.Value));
+            return new Map { { "time_wasting_sites", e.D.sites } };
+        }
+
+        static object EndDay(Engine e, Map a)
+        {
+            var said = new Dictionary<string, string>();
+            foreach (string way in new[] { Status.Finished, Status.Abandoned })
+                foreach (object o in List(a, way))
+                {
+                    var b = Known(e, o as string);
+                    if (b.date != Clock.Today || !b.Open() || !b.IsTask()) throw new ApiError(NoGo + "\"" + b.title + "\" is not an unfinished task of today.");
+                    if (way == Status.Abandoned && !b.IsFocus()) throw new ApiError(NoGo + "\"" + b.title + "\" is reactive work, which is not carried over anyway.");
+                    said[b.id] = way;
+                }
+            if (e.R.phase == "idle" && Planner.Unfinished(e.D, Clock.Today).Count == 0) throw new ApiError(NoGo + "No task of today is unfinished.");
+            e.EndDay(said);
+            return new Map { { "day", DayOf(e, Clock.Today) }, { "carried_over", Planner.Tasks(e.D, Clock.Today).Where(b => b.status == Status.Carried).Select(b => b.title).ToList() } };
         }
 
         static object SetFinish(Engine e, Map a)

@@ -24,7 +24,8 @@ namespace FocusPlanner
         double grip;     // How far from its middle the knob was taken.
         bool held, setting;
 
-        public FinishPicker(Engine e, string date, double width)
+        /// <param name="end">Ends the day now. Offered today, while there are tasks left.</param>
+        public FinishPicker(Engine e, string date, double width, Action end)
         {
             this.e = e; this.date = date;
             Width = width; HorizontalAlignment = HorizontalAlignment.Left;
@@ -55,7 +56,9 @@ namespace FocusPlanner
             Children.Add(U.Cols("*a", U.Mid(U.Text("When do you want to finish?", 13, 20, C.Tertiary)), value));
             Children.Add(slider);
             Children.Add(Hours(width, today));
-            Children.Add(U.At(note, 0, 10, 0, 0));
+            var stop = U.Pill("End the day", false, 28, end);
+            U.Show(stop, today && Planner.Unfinished(e.D, date).Count > 0);
+            Children.Add(U.At(U.Cols("*a", U.Mid(note), U.At(stop, 12, 0, 0, 0)), 0, 10, 0, 0));
             if (Motion.On) { Opacity = 0; Motion.Fade(this, 1, 200, 60); }
             Update();
         }

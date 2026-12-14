@@ -33,7 +33,7 @@ namespace FocusPlanner
         {
             Clock.Source = () => now;
             Motion.Off = true;
-            Estimates(); Scheduling(); Session(); EarlyFinish(); OverEstimate(); Away(); Days(); SavedTime(); Patterns(); Files(); Model(); Claude(); Forgiving(); Moving(); Feel();
+            Estimates(); Scheduling(); Session(); EarlyFinish(); OverEstimate(); Away(); Days(); Pausing(); Ending(); Wasting(); SavedTime(); Patterns(); Files(); Model(); Claude(); Forgiving(); Moving(); Feel();
             try { Pictures(args.Length > 0 ? args[0] : "shots"); } catch (Exception ex) { failed++; Console.WriteLine("FAIL  pictures: " + ex); }
             Console.WriteLine(passed + " checks passed, " + failed + " failed");
             return failed == 0 ? 0 : 1;
@@ -135,7 +135,7 @@ namespace FocusPlanner
             var a = Task(e, "A", 3); Task(e, "B", 1);
             e.Start(a); Pass(e, 1500); e.EndDay();
             Eq(Status.Carried, a.status, "end of day carries over"); Eq("idle", e.R.phase, "and stops"); Eq("2 tasks were carried over.", IslandModel.From(e).note, "and says so");
-            Eq(0, Planner.Inbox(e.D, Clock.Today).Count, "not offered again the same day");
+            Eq(0, Planner.Inbox(e.D, Clock.Today).Count, "not offered again the same day"); Eq(2, Planner.Inbox(e.D, "2026-12-11").Count, "but there when tomorrow is planned");
             At("2026-12-11T09:00:00");
             Eq(2, Planner.Inbox(e.D, Clock.Today).Count, "offered the next day"); Eq(0, Planner.Tasks(e.D, Clock.Today).Count, "but not rescheduled silently");
             var c = e.Replan(a, null, -1);
@@ -147,6 +147,123 @@ namespace FocusPlanner
             var x = Task(f, "X", 1);
             At("2026-12-11T08:00:00"); f.Tick();
             Eq(Status.Carried, x.status, "midnight carries over too");
+        }
+
+        /// <summary>Every pause is recorded, in a session or not, and nothing is asked.</summary>
+        static void Pausing()
+        {
+            var e = New();
+            string day = Clock.Today;
+            var a = Task(e, "A", 2);
+            e.Start(a); Pass(e, 600); e.Toggle();
+            var m = IslandModel.From(e);
+            Eq("Paused", m.name, "the pill says so"); Eq("0:00", m.trailing, "and counts"); Eq("resume", m.act, "its button resumes");
+            Pass(e, 252); m = IslandModel.From(e);
+            Eq("4:12", m.trailing, "up"); Eq("15:00", m.time, "while the session waits"); Eq("Paused at 9:10 · session 1 of 2", m.meta, "since when"); Eq("Paused today 4m 1 time", m.stats[0].label + " " + m.stats[0].value + " " + m.stats[0].note, "what it costs so far");
+            e.Toggle(); Pass(e, 30); e.Toggle(); Pass(e, 20); e.Toggle();
+            Eq(1, Planner.Pauses(e.D, day).Count, "less than a minute is not a pause"); Near(4.2, Planner.Paused(e.D, day), "the time of it");
+            Near(10.5, a.ActualMin(), "none of it is focus time"); Eq("A", IslandModel.From(e).name, "then the task again");
+
+            Pass(e, 870); Eq("break", e.R.phase, "a break"); double left = e.R.remaining;
+            e.Toggle(); Pass(e, 60); Eq("break", e.R.phase, "is never paused"); Eq(left - 60, e.R.remaining, "nor made longer"); Eq("Pauses when the break ends", IslandModel.From(e).meta, "the pause comes after it");
+            Pass(e, 240); Eq("focus", e.R.phase, "the next session"); Eq(true, e.Paused, "begins paused"); Eq(1500.0, e.R.remaining, "and whole"); Eq(false, e.R.hold, "once");
+            Pass(e, 120); Eq(2, Planner.Pauses(e.D, day).Count, "recorded too");
+            e.Finish(a); Eq(false, e.AnyPause, "finishing ends it");
+            e.Toggle(); Pass(e, 180); e.Toggle(); Near(9.2, Planner.Paused(e.D, day), "also after a finished task"); Eq(1, e.D.pauses.Count, "that belongs to no task");
+
+            var f = New();
+            var x = Task(f, "X", 1);
+            f.Toggle(); m = IslandModel.From(f);
+            Eq(true, f.PausedIdle, "a pause between tasks"); Eq("Paused 0:00 resume", m.name + " " + m.trailing + " " + m.act, "looks the same"); Eq("Since 9:00 · next: X", m.meta, "and says what waits");
+            Pass(f, 1200); Eq("20:00", IslandModel.From(f).trailing, "counts up"); Near(20, Planner.Paused(f.D, day), "and is recorded");
+            var again = Store.Parse(Store.ToJson(f.D)); Eq(true, new Engine(again, null).PausedIdle, "a restart keeps it");
+            f.Start(x); Eq(false, f.PausedIdle, "starting a task ends it"); Near(20, Planner.Paused(f.D, day), "with its length");
+            Pass(f, 300); f.Toggle(); Pass(f, 600); f.EndDay(); Near(30, Planner.Paused(f.D, day), "the end of the day ends it too"); Eq("30m", IslandModel.From(f).stats.Last().value, "and the total is shown");
+
+            foreach (bool until in new[] { true, false })
+            {
+                var g = New(); if (until) g.D.ends[day] = 17 * 60;
+                var y = Task(g, "Y", 4); g.Start(y); Pass(g, 60); At("2026-12-10T16:30:00"); g.Tick(); if (!g.Paused) g.Toggle();
+                y.pauses.Clear(); y.pauses.Add(new TimeSpanRecord { start = "2026-12-10T16:30:00" });
+                At("2026-12-11T09:00:00"); g.Tick();
+                Near(until ? 30 : 0, Planner.Paused(g.D, day), until ? "a pause that nobody came back from lasts until the finish time" : "or was the end of the work");
+                Eq(Status.Carried, y.status, "and the task is carried over");
+            }
+            var h = New(); Task(h, "H", 1); h.Toggle(); At("2026-12-11T09:00:00"); h.Tick(); Eq(false, h.PausedIdle, "no pause runs through the night");
+
+            var c = New(); Task(c, "C", 1);
+            Ok(c, "control_session", "{'action':'pause'}", "Claude can pause"); Eq(true, c.PausedIdle, "between tasks"); Pass(c, 120);
+            Eq("paused", ((Dictionary<string, object>)Result(c, "get_plan", "{}")["session"])["state"], "and sees it");
+            Ok(c, "control_session", "{'action':'pause'}", "twice is once"); Eq(true, c.PausedIdle, "still paused");
+            Ok(c, "control_session", "{'action':'resume'}", "and resume"); Eq(false, c.AnyPause, "resumed");
+            No(New(), "control_session", "{'action':'pause'}", "nothing to pause", "an empty day cannot be paused");
+        }
+
+        /// <summary>One click ends the day, and nothing is lost.</summary>
+        static void Ending()
+        {
+            var e = New();
+            var a = Task(e, "A", 2); var b = Task(e, "B", 1); var c = Task(e, "C", 1);
+            var mail = e.Add(new Block { kind = Kind.Reactive, title = "Mail", len = 30, date = Clock.Today }, -1);
+            e.D.ends[Clock.Today] = 600;
+            Eq(false, IslandModel.From(e).late, "not offered before the finish time");
+            e.Start(a); Pass(e, 600);
+            At("2026-12-10T10:05:00"); Eq(false, IslandModel.From(e).late, "nor in a session");
+            At("2026-12-10T09:10:00"); e.Tick();
+            var view = new IslandView(e); view.SetOpen(true, false); view.EndDay();
+            var page = view.Current.Root;
+            Click(Button(page, "Finished: B")); Click(Button(page, "Abandon: C"));
+            Click(Word(view.Current.Foot, "End the day"));
+            a = e.Find(a.id);
+            Eq("carried finished abandoned lapsed", string.Join(" ", new[] { a, b, c, mail }.Select(x => x.status)), "each task goes where the user said");
+            Eq("idle", e.R.phase, "the session stops"); Eq("now", view.PageName, "and the day is done"); Eq("A was carried over.", IslandModel.From(e).note, "which says what is left");
+            Eq("Ended the day", e.Undo.says, "it can be undone"); e.TakeBack();
+            Eq("active planned planned planned", string.Join(" ", new[] { a, b, c, mail }.Select(x => e.Find(x.id).status)), "all of it"); Eq("focus", e.R.phase, "with its session"); Eq(900.0, e.R.remaining, "where it was"); Near(10, e.Find(a.id).ActualMin(), "and its time");
+
+            var f = New();
+            var x1 = Task(f, "X", 1); f.D.ends[Clock.Today] = 1080;
+            At("2026-12-10T18:05:00"); Eq(true, IslandModel.From(f).late, "offered after the finish time");
+            f.EndDay(); Eq(false, IslandModel.From(f).late, "once");
+            var list = new IslandView(f); list.SetOpen(true, false); list.Inbox(1); Eq(true, list.OnTheSide, "the list of unfinished tasks has a way back");
+            Click(Button(list.Current.Root, "Add to tomorrow: X")); var plan = Planner.Tasks(f.D, "2026-12-11"); Eq(1, plan.Count, "and plans them"); Eq(x1.taskId, plan[0].taskId, "as the same task"); Eq(0, Planner.Inbox(f.D, "2026-12-11").Count, "once");
+
+            var g = New(); var t1 = Task(g, "T", 1); var t2 = Task(g, "U", 1);
+            No(g, "end_day", "{'finished':['nope']}", "no block", "Claude cannot end it with a task that is not there"); Eq(Status.Planned, t1.status, "and nothing changes");
+            var r = Result(g, "end_day", "{'finished':['" + t1.id + "']}");
+            Eq("U", ((object[])r["carried_over"])[0], "Claude ends the day, and says what is left"); Eq(1, ((object[])Result(g, "get_plan", "{'date':'tomorrow'}")["inbox"]).Length, "which it sees when it plans tomorrow"); Eq(0, ((object[])Result(g, "get_plan", "{}")["inbox"]).Length, "but not today");
+            No(g, "end_day", "{}", "unfinished", "once");
+        }
+
+        /// <summary>Time on the sites that the user calls a waste of time.</summary>
+        static void Wasting()
+        {
+            Eq("x.com", SiteWatch.Host("https://www.x.com/home?a=b"), "the site in an address"); Eq("x.com", SiteWatch.Host("x.com"), "as it is typed"); Eq("mobile.x.com", SiteWatch.Host(" Mobile.X.com/i "), "with its part");
+            foreach (string not in new[] { null, "", "what is x.com", "edge://settings", "localhost:3000", "chrome-extension://abc/x.com" }) Eq(null, SiteWatch.Host(not), "no site: " + not);
+            var list = new[] { "x.com", "linkedin.com" };
+            Eq("x.com", SiteWatch.Match(list, "x.com"), "a site in the list"); Eq("x.com", SiteWatch.Match(list, "mobile.x.com"), "or a part of it"); Eq(null, SiteWatch.Match(list, "netflix.com"), "not one that only ends like it"); Eq(null, SiteWatch.Match(list, null), "nor none");
+
+            var e = New();
+            string day = Clock.Today;
+            Action<string, int> on = (site, seconds) => { for (int i = 0; i < seconds; i++) { now = now.AddSeconds(1); e.Waste(site); e.Tick(); } };
+            Eq("", IslandModel.From(e).wasted, "without sites, nothing is shown"); e.D.sites.AddRange(list); on(null, 30); Eq("0:00", IslandModel.From(e).wasted, "with sites, it is always in sight");
+            on("x.com", 1); Eq("0:00", IslandModel.From(e).wasted, "it counts"); on("x.com", 90); Eq("1:30", IslandModel.From(e).wasted, "up"); Eq(true, IslandModel.From(e).wasting, "in colour");
+            on(null, 60); var m = IslandModel.From(e); Eq("1:30", m.wasted, "then the total stays"); Eq(false, m.wasting, "without colour"); Eq("Time wasted 1m", m.stats.Last().label + " " + m.stats.Last().value, "also in the island");
+            on("linkedin.com", 181); on("x.com", 31); Near(5, Planner.WastedOn(e.D, day).Values.Sum(), "all sites together"); Near(3, Planner.WastedOn(e.D, day)["linkedin.com"], "and each on its own");
+            e.Waste("x.com"); now = now.AddHours(3); e.Waste("x.com"); Near(5, Planner.WastedOn(e.D, day).Values.Sum(), "sleep is not wasted time");
+            var again = Store.Parse(Store.ToJson(e.D)); Eq(5.0, Planner.Wasted(again, day), "it is saved");
+            At("2026-12-11T09:00:00"); e.Waste(null); Eq("0:00", IslandModel.From(e).wasted, "each day starts at zero");
+            Eq("linkedin.com", Planner.WastedInWeek(e.D, Planner.Monday(now))[0].Key, "the week has the worst first");
+
+            Ok(e, "set_time_wasting_sites", "{'sites':['https://www.x.com/','linkedin.com','x.com']}", "Claude saves the sites"); Eq("x.com linkedin.com", string.Join(" ", e.D.sites), "once each");
+            No(e, "set_time_wasting_sites", "{'sites':['twitter']}", "not a site", "but only sites"); Eq(2, e.D.sites.Count, "and nothing changes");
+            At("2026-12-10T20:00:00"); Eq(5, Convert.ToInt32(((Dictionary<string, object>)((object[])Result(e, "get_plan", "{}")["days"])[0])["wasted_minutes"]), "and reads the time");
+            foreach (var s in new[] { "Focus", "Day done" })
+            {
+                var w = State(s); w.D.sites.Add("x.com"); w.D.wasted[Clock.Today] = new Dictionary<string, double> { { "x.com", 1830 } };
+                var pv = new IslandView(w); pv.Stand(700, 48); var wp = pv.Children.OfType<BarPill>().Single(); double quiet = wp.Want;
+                w.Waste("x.com"); pv.Refresh(false); Eq(quiet, wp.Want, s + ": the pill keeps its width when the time starts to go up"); Eq(true, quiet <= 392, s + ": and fits beside the start button"); Eq(1.0, wp.Children.OfType<Border>().First().Opacity, s + ": in colour");
+            }
+            var view = new IslandView(e); view.SetOpen(true, false); view.Sites(); Click(Button(view.Current.Root, "Remove x.com")); Eq("linkedin.com", string.Join(" ", e.D.sites), "a site can be taken off the list");
         }
 
         static void SavedTime()
@@ -547,7 +664,18 @@ namespace FocusPlanner
                 Eq(true, ratio(C.OnSolid, C.Solid) >= 4.3, "a main button can be read: " + ratio(C.OnSolid, C.Solid).ToString("0.0"));
             }
             C.Use(false);
-            foreach (var full in new[] { C.LoudBlue, C.LoudGreen, C.LoudAmber }) Eq(true, ratio(C.White, full) >= 4.5, "an announcement can be read: " + ratio(C.White, full).ToString("0.0"));
+            foreach (bool dark in new[] { false, true })
+            {
+                C.Use(dark);
+                foreach (var phase in new[] { "focus", "break", "over" })
+                {
+                    Color w = ((SolidColorBrush)BarPill.Wash(phase)).Color, b = U.B(Bar()).Color;
+                    Func<byte, byte, string> mix = (f, g) => ((byte)(g + (f - g) * w.A / 255.0)).ToString("x2");
+                    string on = "#" + mix(w.R, b.R) + mix(w.G, b.G) + mix(w.B, b.B);
+                    foreach (var ink in new[] { C.Text, C.Tertiary }) Eq(true, ratio(ink, on) >= 4.5, (dark ? "dark " : "light ") + phase + " announcement can be read: " + ratio(ink, on).ToString("0.0"));
+                }
+            }
+            C.Use(false);
         }
 
         static Block B(string id, int start, int len) { return new Block { id = id, start = start, len = len }; }
@@ -615,13 +743,13 @@ namespace FocusPlanner
             // The corner of the taskbar, and when it is not free.
             var sc = new System.Drawing.Rectangle(0, 0, 1920, 1080); var tb = new System.Drawing.Rectangle(0, 1032, 1920, 48);
             var spot = Taskbar.At(sc, tb, 828, true, 1);
-            Eq(1032.0, spot.Top, "the taskbar's top"); Eq(468.0, spot.Free, "room to slide up to the start button");
+            Eq(1032.0, spot.Top, "the taskbar's top"); Eq(428.0, spot.Free, "room to slide up to the start button");
             Eq(0.0, Taskbar.At(sc, tb, 828, false, 1).Free, "no room: hidden, icons on the left, or the weather");
             Eq(0.0, Taskbar.At(sc, tb, 300, true, 1).Free, "no room: many apps open");
             Eq(0.0, Taskbar.At(sc, new System.Drawing.Rectangle(0, 1078, 1920, 48), 828, true, 1).Free, "no room: slid out of sight");
             Eq(0.0, Taskbar.At(sc, new System.Drawing.Rectangle(0, 0, 1920, 48), 828, true, 1).Free, "no room: taskbar at the top");
             var big = Taskbar.At(new System.Drawing.Rectangle(0, 0, 2880, 1620), new System.Drawing.Rectangle(0, 1548, 2880, 72), 1242, true, 1 / 1.5);
-            Near(48, big.Height, "at 150% the taskbar is as tall"); Near(468, big.Free, "and has as much room");
+            Near(48, big.Height, "at 150% the taskbar is as tall"); Near(428, big.Free, "and has as much room");
             Eq(false, new Data().top, "the taskbar comes first");
             // In the taskbar.
             At("2026-12-10T12:50:00");
@@ -646,7 +774,23 @@ namespace FocusPlanner
             Click(pause); Eq(true, bar.Paused, "pauses it"); low.Refresh(false); Click(pause); Eq(false, bar.Paused, "and resumes it");
             At("2026-12-10T18:30:00"); var late = new IslandView(Until18()); late.Stand(700, 48); Click(Button(late, "Tomorrow")); Eq("today", late.PageName, "in the evening it opens the calendar"); Eq(1, late.Ahead, "on tomorrow");
             At("2026-12-10T12:50:00"); var mail = New0(); mail.Add(new Block { kind = Kind.Reactive, title = "Mail", len = 30, date = Clock.Today }, 780); var mv = new IslandView(mail); mv.Stand(700, 48); Click(Button(mv, "Finish Mail")); Eq(Status.Finished, mail.D.blocks[0].status, "work without sessions is finished there");
-            low.Alert(); Eq(true, low.Children.OfType<BarPill>().Single().Visibility != Visibility.Visible, "an announcement takes the place of the pill");
+            // An announcement is a state of the pill: the same pill, as high as before, with the same button. Nothing comes up from the taskbar.
+            foreach (var s in new[] { "Break", "Focus", "Over estimate", "Day done" })
+            {
+                var told = new IslandView(State(s)); told.Stand(700, 48);
+                var pill = told.Children.OfType<BarPill>().Single();
+                double high = pill.Height; var place = pill.Margin;
+                told.Alert();
+                Eq(true, pill.Visibility == Visibility.Visible && pill.Opacity == 1 && pill.Height == high && pill.Margin == place && high < 48, s + ": announced in the taskbar, not over it");
+                Eq(Visibility.Hidden, told.Children.OfType<System.Windows.Shapes.Path>().Single().Visibility, s + ": and nothing else appears");
+                Eq(1.0, pill.Children.OfType<Border>().First().Opacity, s + ": in its colour");
+                Eq(true, pill.Want <= 300, s + ": no wider than other states");
+                told.SetOpen(true, false); Eq(0.0, pill.Children.OfType<Border>().First().Opacity, s + ": until the island is opened");
+            }
+            var run = State("Focus"); var same = new IslandView(run); same.Stand(700, 48); double wide = same.Children.OfType<BarPill>().Single().Want;
+            run.R.phase = "break"; same.Alert(); Eq(wide, same.Children.OfType<BarPill>().Single().Want, "the pill does not change its width for a break");
+            At("2026-12-10T12:50:00"); var soon = New0(); soon.Add(new Block { kind = Kind.Reactive, title = "Mail", len = 30, date = Clock.Today }, 900); Eq("at 15:00", IslandModel.From(soon).trailing, "a time of day cannot be read as a clock that counts down");
+            Eq("6 of 7", IslandModel.From(State("Day done")).trailing, "the balance is not shown without its accuracy");
             At("2026-12-10T09:00:00");
             // The end time shown does not flicker between two minutes while the timer runs.
             var clock = New(); now = now.AddSeconds(59.4); clock.Tick(); clock.Start(Task(clock, "A", 1));
@@ -711,7 +855,52 @@ namespace FocusPlanner
             Shot("week-empty", Open(new Engine(new Data(), null), v => v.Go("week")));
             Shot("week-next", Open(full, v => { v.Ahead = 4; v.Go("week"); }));
             At("2026-12-11T17:30:00");
-            Shot("ask", Open(new Engine(Demo.Today(), null), v => v.Ask("End the day?", "2 unfinished tasks are carried over, for you to plan again.", "End the day", delegate { })));
+            // Time wasted.
+            Func<string, Engine> wastes = s =>
+            {
+                var w = s == "Nothing" ? Until18() : State(s);
+                w.D.sites.AddRange(new[] { "x.com", "linkedin.com" });
+                w.D.wasted[Clock.Today] = new Dictionary<string, double> { { "x.com", 1830 }, { "linkedin.com", 604 } };
+                return w;
+            };
+            var wbars = new StackPanel();
+            foreach (var s in new[] { "Focus", "Paused", "Break", "Over estimate", "Day done", "Nothing" })
+                foreach (bool live in new[] { false, true })
+                {
+                    if (s == "Nothing") At("2026-12-10T12:50:00");
+                    var w = wastes(s); if (live) w.Waste("x.com");
+                    var v = new IslandView(w); v.Stand(48, 48);
+                    wbars.Children.Add(new Border { Child = v, Width = 420, Height = 48, ClipToBounds = true, Background = U.B(Bar()), Margin = new Thickness(0, 0, 0, 2) });
+                }
+            Shot("taskbar-wasted", wbars, 420, 600);
+            Shot("now-wasted", Open(wastes("Focus"), v => { }));
+            Shot("sites", Open(wastes("Focus"), v => v.Sites()));
+            var ended = wastes("Day done"); ended.D.pauses.Add(new TimeSpanRecord { start = "2026-12-10T09:56:00", end = "2026-12-10T10:08:00" }); Shot("day-wasted", Open(ended, v => { }));
+            At("2026-12-11T17:30:00");
+            var wk = new Engine(Demo.Week(), null); wk.D.sites.Add("x.com"); wk.D.wasted["2026-12-09"] = new Dictionary<string, double> { { "x.com", 5000 }, { "linkedin.com", 2100 } }; wk.D.wasted["2026-12-02"] = new Dictionary<string, double> { { "x.com", 9000 } };
+            Shot("stats-wasted", Open(wk, v => v.Go("stats")));
+            // Pauses, and the end of the day.
+            foreach (string step in new[] { "now-paused", "today-paused", "end", "end-said", "late", "day-done", "inbox", "finish-end", "tomorrow-inbox" })
+            {
+                At("2026-12-10T11:59:18");
+                var pz = new Engine(Demo.Today(), null);
+                pz.D.ends["2026-12-10"] = 1080;
+                pz.Current.pauses.Add(new TimeSpanRecord { start = "2026-12-10T11:20:00", end = "2026-12-10T11:31:00" });
+                pz.D.pauses.Add(new TimeSpanRecord { start = "2026-12-10T09:56:00", end = "2026-12-10T10:08:00" });
+                pz.Toggle(); now = now.AddSeconds(252); pz.Tick();
+                var pages = Open(pz, v => { if (step == "today-paused") v.Go("today"); else if (step.StartsWith("end")) v.EndDay(); });
+                if (step == "end-said") foreach (var b in Planner.Unfinished(pz.D, Clock.Today).Where(x => x.IsFocus()).Take(2)) Click(Button(pages.Current.Root, (b.status == Status.Active ? "Finished: " : "Abandon: ") + b.title));
+                if (step == "finish-end") Click(Button(pages, "Finish time 18:00. Change"));
+                if (step == "late") { pz.Resolve(pz.Current, Status.Carried); pz.Undo = null; now = now.Date.AddHours(18.2); pages.Refresh(false); }
+                if (step == "day-done" || step == "inbox" || step == "tomorrow-inbox") { pz.EndDay(); pz.Undo = null; pages.Go("now"); pages.Refresh(false); }
+                if (step == "inbox") pages.Inbox(1);
+                if (step == "tomorrow-inbox") { pages.Ahead = 1; pages.Go("today"); }
+                pages.UpdateLayout(); Shot(step, pages);
+            }
+            At("2026-12-11T17:30:00");
+            var wkp = new Engine(Demo.Week(), null); int np = 0;
+            foreach (var day in wkp.D.blocks.Where(b => b.IsFocus() && string.CompareOrdinal(b.date, "2026-12-07") >= 0).GroupBy(b => b.date)) if (np++ != 2) day.First().pauses.Add(new TimeSpanRecord { start = day.Key + "T10:00:00", end = day.Key + "T10:" + (12 + 9 * np) + ":00" });
+            Shot("stats-paused", Open(wkp, v => { v.Go("stats"); Click(Button(v, "Focus time") ?? Word(v, "Focus time")); }));
 
             // Awkward days.
             At("2026-12-10T10:20:00");
@@ -741,8 +930,16 @@ namespace FocusPlanner
             int ai = 0;
             foreach (var s in new[] { "Break", "Focus", "Over estimate" }) { var v = new IslandView(State(s)); v.Alert(); U.Put(alerts, v, 20, 20 + 80 * ai++); }
             var lows = new StackPanel();
-            foreach (var s in new[] { "Break", "Focus", "Over estimate" }) { var v = new IslandView(State(s)); v.Stand(70, 48); v.Alert(); lows.Children.Add(new Border { Child = v, Height = 70, Margin = new Thickness(0, 0, 0, 20), Background = U.B(Bar()) }); }
-            Shot("corner-alerts", lows, 720, 290);
+            foreach (var s in new[] { "Focus", "Break", "Over estimate", "Day done", "Next", "Nothing" })
+                foreach (bool says in new[] { false, true })
+                {
+                    Engine st;
+                    if (s == "Next" || s == "Nothing") { At("2026-12-10T12:50:00"); st = Until18(); if (s == "Next") { var nb = Task(st, "Prototype review", 2); nb.start = 900; } }
+                    else st = State(s);
+                    var v = new IslandView(st); v.Stand(48, 48); if (says) v.Alert();
+                    lows.Children.Add(new Border { Child = v, Height = 48, Margin = new Thickness(0, 0, 0, says ? 14 : 2), Background = U.B(Bar()) });
+                }
+            Shot("announcements", lows, 340, 680, "#b9c6d8");
             var bars = new StackPanel();
             foreach (var s in new[] { "Focus", "Paused", "Break", "Over estimate", "Finished early", "Day done", "Idle", "Reactive", "Empty", "Evening" })
             {
@@ -813,7 +1010,7 @@ namespace FocusPlanner
             At("2026-12-10T11:59:18");
             var e = new Engine(Demo.Today(), null);
             var b = e.Current;
-            if (s == "Paused") e.Toggle();
+            if (s == "Paused") { e.Toggle(); now = now.AddSeconds(252); }
             if (s == "Break") { e.R.phase = "break"; e.R.remaining = 192; e.R.total = 300; b.doneSessions = 2; now = now.AddSeconds(0); }
             if (s == "Over estimate") { e.R.session = 4; e.R.remaining = 1100; b.doneSessions = 3; b.focusSec = 75 * 60 + 400; }
             if (s == "Finished early") { b.focusSec = 60 * 60; e.R.remaining = 900; e.Finish(b); }

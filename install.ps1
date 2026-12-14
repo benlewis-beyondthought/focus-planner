@@ -1,4 +1,4 @@
-# Installs Focus Planner for this user, with Start menu and desktop shortcuts, and the Claude plugin that plans with it.
+# Installs Focus Planner for this user, with Start menu and desktop shortcuts, starting with Windows, and the Claude plugin that plans with it.
 # No administrator rights needed.
 #   install.ps1             installs or updates, then starts the app
 #   install.ps1 -Uninstall  removes the app; your plan in %APPDATA%\FocusPlanner stays
@@ -8,7 +8,8 @@ $dir = Join-Path $env:LOCALAPPDATA 'Programs\FocusPlanner'
 $exe = Join-Path $dir 'FocusPlanner.exe'
 $market = Join-Path $dir 'claude'
 $claude = (Get-Command claude -ErrorAction SilentlyContinue).Source
-$links = 'Programs', 'Desktop' | ForEach-Object { Join-Path ([Environment]::GetFolderPath($_)) 'Focus Planner.lnk' }
+# The one in Startup opens Focus when Windows starts. Windows remembers it if the user turns that off.
+$links = 'Programs', 'Desktop', 'Startup' | ForEach-Object { Join-Path ([Environment]::GetFolderPath($_)) 'Focus Planner.lnk' }
 
 # Always from the current source, and before the running app stops.
 if (-not $Uninstall) { & (Join-Path $PSScriptRoot 'build.ps1') }

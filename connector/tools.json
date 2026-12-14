@@ -1,7 +1,7 @@
 [
   {
     "name": "get_plan",
-    "description": "Read the plan from the user's Focus app: the current time, the running session, each day's blocks, finish time (when the user wants to stop) and free time until then, the inbox (new tasks without an estimate, and unfinished tasks from earlier days), and what is known about the user's estimates by type of work. Call this before any planning.",
+    "description": "Read the plan from the user's Focus app: the current time, the running session, each day's blocks, finish time (when the user wants to stop) and free time until then, the inbox (new tasks without an estimate, and unfinished tasks from the days before the last one asked for), the pauses, time wasted on sites, and what is known about the user's estimates by type of work. Call this before any planning.",
     "annotations": { "title": "Read the plan", "readOnlyHint": true, "openWorldHint": false },
     "inputSchema": {
       "type": "object",
@@ -72,7 +72,7 @@
   },
   {
     "name": "control_session",
-    "description": "Start, pause or resume a session in the Focus app. Only when the user asks for it.",
+    "description": "Start a session, or pause and resume everything, in the Focus app. Only when the user asks for it. Every pause is recorded by itself; never ask the user why they paused.",
     "annotations": { "title": "Start or pause a session", "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false },
     "inputSchema": {
       "type": "object",
@@ -81,6 +81,28 @@
         "id": { "type": "string", "description": "The task to start. Default: the next one today." }
       },
       "required": ["action"]
+    }
+  },
+  {
+    "name": "end_day",
+    "description": "End the user's day in the Focus app: the session stops, and unfinished tasks are carried over to the inbox. Only when the user says that they are done for the day. Nothing is planned again by this.",
+    "annotations": { "title": "End the day", "readOnlyHint": false, "destructiveHint": true, "openWorldHint": false },
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "finished": { "type": "array", "items": { "type": "string" }, "description": "Ids of tasks that the user says are finished after all." },
+        "abandoned": { "type": "array", "items": { "type": "string" }, "description": "Ids of tasks that the user wants to drop." }
+      }
+    }
+  },
+  {
+    "name": "set_time_wasting_sites",
+    "description": "Save the list of websites that the user calls a waste of time. Focus counts the minutes spent on them and shows the total in the taskbar. This replaces the whole list, so read it first with get_plan. Only sites that the user named.",
+    "annotations": { "title": "Choose time-wasting sites", "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false },
+    "inputSchema": {
+      "type": "object",
+      "properties": { "sites": { "type": "array", "items": { "type": "string" }, "description": "Such as [\"x.com\", \"linkedin.com\"]. An empty list turns it off." } },
+      "required": ["sites"]
     }
   },
   {
@@ -98,7 +120,7 @@
   },
   {
     "name": "get_review",
-    "description": "Read the numbers for a weekly review: estimated and actual focus time by type of work, repeated patterns, focus time and time balance per day, how far tasks missed on average, why they missed, and carried-over and abandoned tasks.",
+    "description": "Read the numbers for a weekly review: estimated and actual focus time by type of work, repeated patterns, focus time, pauses and time balance per day, time wasted on sites, how far tasks missed on average, why they missed, and carried-over and abandoned tasks.",
     "annotations": { "title": "Read the week's numbers", "readOnlyHint": true, "openWorldHint": false },
     "inputSchema": {
       "type": "object",

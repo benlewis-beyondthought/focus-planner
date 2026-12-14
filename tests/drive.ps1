@@ -111,7 +111,8 @@ try {
     Save-Shot $island 'focus'
     Invoke-El $island 'Pause session'
     $p = Read-Plan
-    Test-That (-not $p.run.running) 'Pause pauses'
+    Test-That (-not $p.run.running -and $p.blocks[0].pauses.Count -eq 1) 'Pause pauses, and is recorded'
+    Save-Shot $island 'paused'
     $at = $p.run.remaining
     Test-That ($at -lt 1500 -and $at -gt 1480) "the clock ran ($at s left)"
 
@@ -138,7 +139,7 @@ try {
 
     # ---- Planning with Claude ----
     $r = Invoke-Claude 'get_plan' @{}
-    Test-That ($listed.Count -eq 10 -and -not $r.bad) 'Claude sees ten tools, and reads the plan'
+    Test-That ($listed.Count -eq 12 -and -not $r.bad) 'Claude sees twelve tools, and reads the plan'
     Test-That (($r.text | ConvertFrom-Json).session.task -eq 'Prototype review') 'with the running session'
     $r = Invoke-Claude 'get_history' @{}
     Test-That (-not $r.bad -and @(($r.text | ConvertFrom-Json).tasks).Count -ge 1) 'Claude reads the history'
@@ -167,6 +168,23 @@ try {
     Invoke-El $island 'Send the revised quote,*'
     Test-That (Get-El $island 'Open link') 'a task from Claude has its link'
     Save-Shot $island 'claude-picked'
+
+    # ---- The end of the day ----
+    Invoke-El $island 'Now'
+    Invoke-El $island 'Finish time *Change'
+    Invoke-El $island 'End the day'
+    Test-That (Get-El $island 'Abandon: Prototype review') 'End the day lists what is not finished'
+    Save-Shot $island 'end'
+    Invoke-El $island 'End the day'
+    $p = Read-Plan
+    Test-That (($p.run.phase -eq 'idle') -and ($p.blocks[1].status -eq 'carried')) 'and one click carries it over'
+    Invoke-El $island 'Plan tomorrow'
+    Test-That (Get-El $island 'Open inbox') 'where it waits for tomorrow'
+    Invoke-El $island 'Open inbox'
+    Invoke-El $island 'Add to tomorrow: Prototype review'
+    $p = Read-Plan
+    Test-That (@($p.blocks | Where-Object { $_.title -eq 'Prototype review' -and $_.status -eq 'planned' }).Count -eq 1) 'and can be planned again'
+    Save-Shot $island 'inbox'
 
     $log = Join-Path $data 'focus.log'
     Test-That (-not (Test-Path $log)) 'no errors logged'

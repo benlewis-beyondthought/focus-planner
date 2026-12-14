@@ -80,14 +80,12 @@ namespace FocusPlanner
         readonly FrameworkElement undo;
         readonly RingIcon ringIcon = new RingIcon();
         readonly TranslateTransform slide = new TranslateTransform();
-        readonly Spring morph, night, slideIn, wheel, turn;
+        readonly Spring morph, slideIn, wheel, turn;
         readonly Dictionary<FrameworkElement, bool> shown = new Dictionary<FrameworkElement, bool>();
         BarPill low;
         readonly DispatcherTimer press = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(450) }, calm = new DispatcherTimer { Interval = TimeSpan.FromSeconds(6) };
-        Color tone = U.B(C.Page).Color;
         string leadKey = "", back = "now";
         bool hover, held, alert;
-        readonly SolidColorBrush fill = new SolidColorBrush(U.B(C.Page).Color);
         double rise, floor;
         readonly FrameworkElement bar;
         readonly Border space = new Border { Height = End };
@@ -136,13 +134,11 @@ namespace FocusPlanner
             // Both are as wide as this view and drawn around its centre, so that nothing inside shifts while the island grows.
             shape = new Path
             {
-                Fill = fill, Stroke = U.B(C.Edge), StrokeThickness = 1, UseLayoutRounding = false, Effect = shadow,
+                Fill = U.B(C.Page), Stroke = U.B(C.Edge), StrokeThickness = 1, UseLayoutRounding = false, Effect = shadow,
                 HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top
             };
             clip.Width = RootW; clip.VerticalAlignment = VerticalAlignment.Top;
             morph = new Spring(0.05, Draw, 200, Bar, Bar / 2, 0, 0);
-
-            night = new Spring(0.01, v => Draw(morph.Now), 1);
 
             // The compact pill.
             label = U.Ellipsis(U.Text("", 13, 20, C.Text, 500));
@@ -157,7 +153,7 @@ namespace FocusPlanner
 
             // The open island: the switch stays at the top centre, so it never moves from one page to the next.
             nav = new Segmented(new[] { "Now", "Day", "Week" }, false, i => { Ahead = 0; Go(Tabs[i]); });
-            plus = U.IconButton(U.IconPlus, "Add task", C.Card, C.Fill, 28, delegate { if (PageName == "add" || PageName == "ask") Back(); else Add(null, null, null, null); });
+            plus = U.IconButton(U.IconPlus, "Add task", C.Card, C.Fill, 28, delegate { if (OnTheSide) Back(); else Add(null, null, null, null); });
             var spin = new RotateTransform(0, 7, 7);
             ((FrameworkElement)plus.Content).RenderTransform = spin;
             turn = new Spring(0.1, v => spin.Angle = v[0], 0);
@@ -206,7 +202,7 @@ namespace FocusPlanner
             panel.Opacity = 0;
             shown[compact] = true; shown[panel] = false;
             MouseRightButtonUp += delegate { if (Menu != null) { var menu = Menu(); menu.PlacementTarget = this; menu.IsOpen = true; } };
-            calm.Tick += delegate { calm.Stop(); alert = false; Refresh(true); Appear(true); };
+            calm.Tick += delegate { calm.Stop(); alert = false; Refresh(true); };
             MaxPanel = 760;
             Go("now");
             Refresh(false);
@@ -333,20 +329,27 @@ namespace FocusPlanner
         {
             if (name == "today") Show(name, new TodayPage(e, this));
             else if (name == "week") Show(name, new WeekPage(e, this));
-            else if (name == "stats") Show(name, new StatsPage(e));
+            else if (name == "stats") Show(name, new StatsPage(e, this));
             else Show("now", new NowPage(e, this));
         }
 
         public void Back() { Go(back); }
+        /// <summary>A page that is not one of the views: it has a way back.</summary>
+        public bool OnTheSide { get { return Array.IndexOf(Tabs, PageName) < 0; } }
 
         /// <param name="at">A start time in minutes, or -1 for the next free slot.</param>
         public void Add(Block edit, string title, string type, Block inbox, int at = -1)
         {
-            if ((PageName != "today" && PageName != "week") || inbox != null) Ahead = 0;
+            if (PageName != "today" && PageName != "week" && inbox == null) Ahead = 0;
             Show("add", new AddPage(e, this, edit, title, type, inbox, at));
         }
 
-        public void Ask(string title, string text, string yes, Action action) { Show("ask", new AskPage(title, text, yes, action, Back)); }
+        public void Sites() { Show("sites", new SitesPage(e)); }
+
+        public void EndDay() { Show("end", new EndPage(e, this)); }
+
+        /// <param name="ahead">The day to plan the tasks on: 0 is today, 1 is tomorrow.</param>
+        public void Inbox(int ahead) { Ahead = ahead; Show("inbox", new InboxPage(e, this)); }
 
         void Show(string name, IslandPage page)
         {
@@ -416,14 +419,13 @@ namespace FocusPlanner
             if (open) Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(Current.Shown));
         }
 
-        /// <summary>A session or a break begins: for a few seconds the pill grows and says what is next.</summary>
+        /// <summary>A session or a break begins: for a few seconds the pill says so. In the taskbar it keeps its place and height; at the top of the screen it grows.</summary>
         public void Alert()
         {
             if (IsOpen) return;
             alert = true;
             calm.Stop(); calm.Start();
             Refresh(true);
-            Appear(true);
         }
 
         // ---- Size and motion ----
@@ -449,10 +451,9 @@ namespace FocusPlanner
                 // Flat in the taskbar: a shadow there would also catch clicks meant for the taskbar.
                 shadow.Opacity = 0.28 * size;
                 // The island appears as it rises out of the taskbar.
-                double black = Math.Max(night.At(0), Math.Max(0, Math.Min(1, (v[4] - RestY - 3) / (rise * 0.45))));
+                double black = Math.Max(0, Math.Min(1, (v[4] - RestY - 3) / (rise * 0.45)));
                 shape.Opacity = black;
                 shape.Visibility = black < 0.01 ? Visibility.Hidden : Visibility.Visible;
-                Canvas.SetTop(compact, floor - v[4] - (Math.Min(h, Tall) + compact.Height) / 2);
                 Canvas.SetBottom(panel, v[4]);
                 return;
             }
@@ -465,18 +466,17 @@ namespace FocusPlanner
         void Morph(bool animate)
         {
             if (m == null) return;
-            double w, h, r, x = Low ? Side : 0, y = Low ? (IsOpen ? rise + Side : (rise - Bar) / 2) : 0;
+            double w, h, r, x = Low ? Side : 0, y = Low && IsOpen ? rise + Side : 0;
             if (IsOpen) { w = panel.Width; h = PanelHeight(); r = 30; }
-            else if (Low && !alert) { w = low.Want; h = low.Height; r = BarPill.Round; y = RestY; }
+            else if (Low) { w = low.Want; h = low.Height; r = BarPill.Round; y = RestY; }
             else
             {
                 w = PillWidth(); h = alert ? Tall : Bar;
                 compact.Width = w; compact.Height = h;
-                Canvas.SetLeft(compact, Low ? Side : (RootW - w) / 2);
+                Canvas.SetLeft(compact, (RootW - w) / 2);
                 // It swells under the pointer, and gives when pressed.
                 double swell = held ? -6 : hover ? 10 : 0, up = held ? -2 : hover ? 2 : 0;
                 w += swell; h += up;
-                if (Low) { x -= swell / 2; y -= up / 2; }
                 r = h / 2;
             }
             if (!animate) { morph.Jump(w, h, r, x, y); return; }
@@ -501,14 +501,12 @@ namespace FocusPlanner
         /// <summary>From the lower edge of the screen to the closed island in the taskbar.</summary>
         double RestY { get { return low == null ? 0 : (rise - low.Height) / 2; } }
 
-        /// <summary>What can be seen. In the taskbar the pill stays, also while the island is open; only an announcement takes its place.</summary>
+        /// <summary>What can be seen. In the taskbar the pill always stays, also while the island is open.</summary>
         void Appear(bool animate)
         {
-            bool loud = !Low || alert;
-            if (!animate) night.Jump(loud ? 1 : 0); else night.Go(0.3, 1, loud ? 1 : 0);
-            Reveal(compact, !IsOpen && loud, animate);
+            Reveal(compact, !IsOpen && !Low, animate);
             Reveal(panel, IsOpen, animate);
-            if (low != null) Reveal(low, !loud, animate);
+            if (low != null) Reveal(low, Low, animate);
         }
 
         /// <summary>The round button: in the taskbar, and on the Now page.</summary>
@@ -547,34 +545,24 @@ namespace FocusPlanner
         /// <summary>What the pill says.</summary>
         void Tell()
         {
-            if (low != null) low.Show(m, e, IsOpen);
-            // An announcement is in the colour of what it announces.
-            string full = m.phase == "break" ? C.LoudGreen : m.phase == "over" ? C.LoudAmber : C.LoudBlue;
-            var to = U.B(alert && !IsOpen ? full : C.Page).Color;
-            if (to != tone)
-            {
-                tone = to;
-                if (Motion.On) fill.BeginAnimation(SolidColorBrush.ColorProperty, new System.Windows.Media.Animation.ColorAnimation(to, TimeSpan.FromMilliseconds(220))); else fill.Color = to;
-            }
-            string ink = alert ? C.White : m.paused ? C.Muted : C.Text;
-            below.Foreground = U.B(alert ? "#e0ffffff" : C.Muted);
-            label.Text = m.compact; label.Foreground = U.B(ink);
+            if (low != null) low.Show(m, e, IsOpen, alert && !IsOpen);
+            label.Text = m.compact; label.Foreground = U.B(m.paused ? C.Muted : C.Text);
             below.Text = m.meta;
             U.Show(below, alert);
-            trailing.Text = m.trailing; trailing.Foreground = U.B(ink);
+            trailing.Text = m.trailing;
             words.Margin = new Thickness(m.lead == "none" ? 4 : 8, 0, m.trailing == "" ? 0 : 14, 0);
             words.HorizontalAlignment = m.lead == "none" && m.trailing == "" ? HorizontalAlignment.Center : HorizontalAlignment.Stretch;
-            U.Named(compact, m.compact + (m.trailing == "" ? "" : ", " + m.trailing + (m.showTime ? " left" : "")) + ". Show details");
-            if (m.lead + alert != leadKey)
+            U.Named(compact, m.compact + (m.trailing == "" ? "" : ", " + m.trailing + (m.showTime && !m.paused ? " left" : "")) + ". Show details");
+            if (m.lead != leadKey)
             {
-                leadKey = m.lead + alert;
+                leadKey = m.lead;
                 lead.Content = m.lead == "ring" ? ringIcon
-                    : m.lead == "pause" ? U.Icon("M6 4.5v7M10 4.5v7", 16, alert ? C.White : C.Soft)
-                    : m.lead == "dot" ? U.Box(8, 8, alert ? C.White : C.Amber, 4)
-                    : m.lead == "check" ? U.Icon("M3.5 8.5l3 3 6-7", 16, alert ? C.White : C.Done, 1.75, false) : (FrameworkElement)null;
+                    : m.lead == "pause" ? U.Icon("M6 4.5v7M10 4.5v7", 16, C.Soft)
+                    : m.lead == "dot" ? U.Box(8, 8, C.Amber, 4)
+                    : m.lead == "check" ? U.Icon("M3.5 8.5l3 3 6-7", 16, C.Done, 1.75, false) : (FrameworkElement)null;
                 U.Show(lead, m.lead != "none");
             }
-            ringIcon.Track = alert ? "#4dffffff" : C.Fill; ringIcon.Tone = alert ? C.White : m.tone; ringIcon.Elapsed = m.elapsed; ringIcon.InvalidateVisual();
+            ringIcon.Tone = m.tone; ringIcon.Elapsed = m.elapsed; ringIcon.InvalidateVisual();
         }
 
         public void Refresh(bool animate)
@@ -630,7 +618,7 @@ namespace FocusPlanner
             if (k.Key == Key.Escape)
             {
                 if (View.Current.Cancel()) { }
-                else if (View.PageName == "add" || View.PageName == "ask") View.Back();
+                else if (View.OnTheSide) View.Back();
                 else View.SetOpen(false, true);
             }
             else if (Keyboard.Modifiers != ModifierKeys.Control) return;

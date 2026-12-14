@@ -178,6 +178,14 @@ namespace FocusPlanner
                 }
             }
 
+            // Pauses, beside the blocks: when they were, and how long.
+            foreach (var p in Planner.Pauses(e.D, today))
+            {
+                var mark = new Border { Width = 4, Height = Math.Max(4, (p.to - p.from) * Px), CornerRadius = new CornerRadius(2), Background = U.B(C.Amber) };
+                mark.ToolTip = "Paused " + Fmt.Time((int)p.from) + "\u2013" + Fmt.Time((int)p.to) + " (" + Fmt.Dur(p.to - p.from) + ")";
+                U.Put(canvas, U.Named(mark, (string)mark.ToolTip), 42, Y(p.from));
+            }
+
             if (nowY >= 0)
             {
                 // The line goes behind the blocks, as in the week, so that it never crosses their text.
@@ -226,7 +234,7 @@ namespace FocusPlanner
 
         void Choose()
         {
-            finish = finish == null ? new FinishPicker(e, Clock.Day(Clock.Now.AddDays(island.Ahead)), GridW) : null;
+            finish = finish == null ? new FinishPicker(e, Clock.Day(Clock.Now.AddDays(island.Ahead)), GridW, island.EndDay) : null;
             choice.Content = finish == null ? null : U.At(finish, 0, 12, 0, 4);
             key = "";
             Refresh();
@@ -285,7 +293,8 @@ namespace FocusPlanner
         string Saved(string date)
         {
             double min = Planner.Balance(e.D, date), accuracy = Planner.DayAccuracy(e.D, date);
-            return "Time balance " + Fmt.Signed(min) + (accuracy > 0 ? Dot + "accuracy " + Fmt.Ratio(accuracy) : "");
+            double paused = Math.Floor(Planner.Paused(e.D, date)), wasted = Planner.Wasted(e.D, date);
+            return "Time balance " + Fmt.Signed(min) + (accuracy > 0 ? Dot + "accuracy " + Fmt.Ratio(accuracy) : "") + (paused > 0 ? Dot + "paused " + Fmt.Dur(paused) : "") + (wasted > 0 ? Dot + "wasted " + Fmt.Dur(wasted) : "");
         }
 
         /// <summary>What a block is, for a screen reader or a tooltip.</summary>
@@ -512,46 +521,30 @@ namespace FocusPlanner
             Motion.Fade(foot, 1, 160, 0);
         }
 
-        /// <summary>A task that waits to be planned.</summary>
-        public static UIElement Waiting(Engine e, IslandView island, Block w)
-        {
-            var text = U.Mid(U.Ellipsis(U.Text((w.status == Status.Inbox ? "Inbox: " : "Carried over: ") + w.title, 12, 16, C.Muted)));
-            var plan = w.status == Status.Inbox ? U.Pill("Add to today", true, 28, delegate { island.Add(null, w.title, w.type, w); }) : U.Pill("Add to today", true, 28, delegate { e.Replan(w, null, -1); });
-            return U.Cols("*a", text, U.At(U.Row(6, plan, U.Pill(w.status == Status.Inbox ? "Remove" : "Abandon", false, 28, delegate { if (w.status == Status.Inbox) e.Remove(w); else e.Resolve(w, Status.Abandoned); })), 12, 0, 0, 0));
-        }
-
         void StatusLine(string today)
         {
             var r = e.R; var b = e.Current;
             var next = Planner.Next(e.D, today, r.blockId, false);
-            var waiting = Planner.Inbox(e.D, today).FirstOrDefault();
+            var waiting = Planner.Inbox(e.D, today);
             string s;
-            if (island.Ahead > 0)
-            {
-                waiting = null;
-                s = " ";
-            }
-            else if (r.phase == "break") { waiting = null; s = "Break until " + Fmt.Time(e.PhaseEnd) + (b != null ? Dot + "then session " + (b.doneBefore + b.doneSessions + 1) : ""); }
+            if (island.Ahead > 0) s = waiting.Count > 0 ? InboxPage.Line(waiting) : " ";
+            else if (r.phase == "break") { waiting.Clear(); s = "Break until " + Fmt.Time(e.PhaseEnd) + (b != null ? Dot + "then session " + (b.doneBefore + b.doneSessions + 1) : ""); }
             else if (r.phase == "focus" && b != null)
             {
-                waiting = null;   // New and unfinished tasks wait until the session ends.
+                waiting.Clear();   // New and unfinished tasks wait until the session ends.
                 string where = r.mode != "task" ? "Session" : r.pulled ? "In the rest of this session" : "Session " + r.session + (r.session <= b.sessions ? " of " + b.sessions : "");
                 s = e.Paused ? "Paused" + Dot + where : where + Dot + "break at " + Fmt.Time(e.PhaseEnd);
             }
-            else if (waiting != null) s = (waiting.status == Status.Inbox ? "Inbox: " : "Carried over: ") + waiting.title;
+            else if (waiting.Count > 0) s = InboxPage.Line(waiting);
             else if (Planner.AllResolved(e.D, today)) s = "Day done";
             else s = next != null ? "Next: " + next.title + " at " + Fmt.Time(next.start) : " ";
 
             if (s == " " && Planner.Day(e.D, today).All(x => x.Hidden())) s = "Click a time to add a task, or ask Claude to plan the day";
-            if (s == footKey) return;
-            footKey = s;
+            string k = s + island.Ahead + string.Join(",", waiting.Select(w => w.id));
+            if (k == footKey) return;
+            footKey = k;
             U.Show(foot, s != " ");
-            var text = U.Mid(U.Ellipsis(U.Text(s, 12, 16, C.Muted)));
-            if (waiting != null)
-            {
-                foot.Content = Waiting(e, island, waiting);
-            }
-            else foot.Content = U.Mid(text);
+            foot.Content = waiting.Count > 0 ? InboxPage.Below(e, island, waiting, island.Ahead) : U.Mid(U.Ellipsis(U.Text(s, 12, 16, C.Muted)));
         }
     }
 

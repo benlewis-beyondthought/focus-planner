@@ -92,8 +92,11 @@ The same steps, for several days at once.
 - **At a break, or when asked:** propose what moves up, what moves down, and what goes to another day. Then save after a yes.
 - **Something overran:** it lowers the time balance (`balance_minutes`, which can go below zero). Say what no longer fits, and propose what to move. Do not move every block.
 - **"I'm done at 3 today":** save it with `set_finish_time`, then propose what to move.
+- **"Pause":** `control_session` pauses everything, in a session or between tasks. Focus records it. Never ask why.
 - **The balance is above zero:** that time is the user's, to stop earlier or use for something extra. Do not fill it with work unless they ask.
 
 ## End of the day
 
-Unfinished tasks wait in the inbox. Bring them into the next plan as proposals, with `from` set to their id. Never reschedule them silently.
+When the user says that they are done for today, call `end_day`. If they say which tasks are finished or dropped, pass those; otherwise ask nothing. Report in one or two lines: tasks finished, the time balance with its accuracy, and what is carried over.
+
+Unfinished tasks wait in the inbox: to see today's, read tomorrow with `get_plan`. Bring them into the next plan as proposals, with `from` set to their id. Never reschedule them silently.

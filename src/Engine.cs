@@ -30,7 +30,20 @@ namespace FocusPlanner
         public Block Find(string id) { return id == null ? null : D.blocks.FirstOrDefault(b => b.id == id); }
         public Block Current { get { return R.phase == "idle" ? null : Find(R.blockId); } }
         public bool OnTask { get { var b = Current; return b != null && R.mode == "task" && b.status == Status.Active; } }
+        /// <summary>The session is paused.</summary>
         public bool Paused { get { return R.phase == "focus" && !R.running; } }
+        /// <summary>Paused between tasks, with no session to stop.</summary>
+        public bool PausedIdle { get { return R.phase == "idle" && IsOpen(D.pauses); } }
+        public bool AnyPause { get { return Paused || PausedIdle; } }
+        /// <summary>How long the pause has lasted so far, in seconds.</summary>
+        public double PausedFor
+        {
+            get
+            {
+                var list = OnTask ? Current.pauses : D.pauses;
+                return IsOpen(list) ? Math.Max(0, (Clock.Now - Clock.Parse(list[list.Count - 1].start)).TotalSeconds) : 0;
+            }
+        }
         /// <summary>When the running timer ends, to the second. Counted from the last tick, so the shown time holds still between ticks.</summary>
         public DateTime PhaseEnd
         {
@@ -63,6 +76,8 @@ namespace FocusPlanner
             double d = (now - last).TotalSeconds;
             last = now;
             if (R.phase == "idle" || Paused) RollDay(now);
+            // With nothing left to do, there is nothing to pause.
+            if (PausedIdle && Planner.AllResolved(D, Clock.Day(now))) { CloseLast(D.pauses, now); Bump(); }
             if (d > 0 && R.phase == "focus" && R.running)
             {
                 if (d > 60) PauseAt(from);            // The computer slept or the app was closed: not focus time.
@@ -81,6 +96,31 @@ namespace FocusPlanner
             }
             if (Changed != null) Changed();
         }
+
+        /// <summary>The time-wasting site that the user is on now, or null.</summary>
+        public string Site { get; private set; }
+        DateTime wasting;
+
+        /// <summary>Called all the time with the site in front: the time between two calls on the same site is wasted.</summary>
+        public void Waste(string site)
+        {
+            DateTime now = Clock.Now;
+            double d = (now - wasting).TotalSeconds;
+            wasting = now;
+            bool turned = site != Site;
+            if (site != null && !turned && d > 0 && d <= 5)   // Longer: the computer slept.
+            {
+                Dictionary<string, double> day;
+                if (!D.wasted.TryGetValue(Clock.Today, out day)) D.wasted[Clock.Today] = day = new Dictionary<string, double>();
+                double was;
+                day.TryGetValue(site, out was);
+                day[site] = was + d;
+            }
+            Site = site;
+            if (turned || (site != null && (now - lastSave).TotalSeconds >= 15)) Save();
+        }
+
+        public void SetSites(IEnumerable<string> sites) { D.sites = sites.Distinct().ToList(); Bump(); }
 
         void EndSession(DateTime now)
         {
@@ -101,13 +141,19 @@ namespace FocusPlanner
         {
             Undo = null;
             var b = Find(R.blockId);
+            bool hold = R.hold;
+            R.hold = false;
             if (b != null && R.mode == "task" && b.status == Status.Active)
             {
                 CloseLast(b.breaks, now);
                 BeginSession(b);
-                if (away) PauseAt(now);
+                if (away || hold) PauseAt(now);
             }
-            else SetIdle();
+            else
+            {
+                SetIdle();
+                if (hold) PauseAt(now);
+            }
             Bump();
             Ring();
         }
@@ -123,7 +169,7 @@ namespace FocusPlanner
         void SetIdle()
         {
             R.phase = "idle"; R.mode = "task"; R.blockId = null;
-            R.running = R.pulled = false; R.remaining = R.total = 0;
+            R.running = R.pulled = R.hold = false; R.remaining = R.total = 0;
         }
 
         void StopRun()
@@ -131,17 +177,31 @@ namespace FocusPlanner
             var b = Find(R.blockId);
             if (b != null)
             {
-                CloseLast(b.pauses, last); CloseLast(b.breaks, last);
+                EndPause(b.pauses, last); CloseLast(b.breaks, last);
                 if (b.status == Status.Active) b.status = Status.Planned;
             }
+            EndPause(D.pauses, last);
             SetIdle();
+        }
+
+        /// <summary>The day ends during a pause: the pause lasts until the finish time at the most. If nobody came back by midnight and there is no finish time, the work had simply ended.</summary>
+        void EndPause(List<TimeSpanRecord> list, DateTime now)
+        {
+            if (!IsOpen(list)) return;
+            var p = list[list.Count - 1];
+            DateTime start = Clock.Parse(p.start), end = now;
+            int finish = Planner.Wanted(D, Clock.Day(start));
+            if (finish >= 0 && start.Date.AddMinutes(finish) < end) end = start.Date.AddMinutes(finish);
+            else if (finish < 0 && end.Date > start.Date) end = start;
+            if (end > start) p.end = Clock.Stamp(end); else list.RemoveAt(list.Count - 1);
         }
 
         /// <summary>At the end of a day, unfinished tasks go to the inbox. They are not rescheduled.</summary>
         void RollDay(DateTime now)
         {
             string today = Clock.Day(now);
-            bool any = false;
+            bool any = IsOpen(D.pauses) && string.CompareOrdinal(D.pauses[D.pauses.Count - 1].start.Substring(0, 10), today) < 0;
+            if (any) EndPause(D.pauses, now);
             foreach (var b in D.blocks)
             {
                 if (!b.Open() || !b.IsTask() || string.CompareOrdinal(b.date, today) >= 0) continue;
@@ -161,6 +221,8 @@ namespace FocusPlanner
             Tick();                                   // Settle time that passed unseen, such as sleep, first.
             if (OnTask && R.blockId == b.id) { if (Paused) Toggle(); return; }
             DateTime now = Clock.Now;
+            CloseLast(D.pauses, now);
+            R.hold = false;
             var old = Current;
             if (old != null && old.status == Status.Active) { CloseLast(old.pauses, now); CloseLast(old.breaks, now); old.status = Status.Planned; }
             // The plan follows what happens: the block moves to now, if that time is free.
@@ -179,19 +241,21 @@ namespace FocusPlanner
             Bump();
         }
 
+        /// <summary>Pauses, or resumes. A break always runs to its end: the pause then comes after it.</summary>
         public void Toggle()
         {
-            if (R.phase != "focus") return;
-            if (R.running) { PauseAt(Clock.Now); return; }
-            R.running = true;
+            if (R.phase == "break") { R.hold = !R.hold; Bump(); return; }
+            if (!AnyPause) { PauseAt(Clock.Now); return; }
+            if (Paused) R.running = true;
             if (Current != null) CloseLast(Current.pauses, Clock.Now);
+            CloseLast(D.pauses, Clock.Now);
             Bump();
         }
 
         void PauseAt(DateTime when)
         {
             R.running = false;
-            if (OnTask) Current.pauses.Add(new TimeSpanRecord { start = Clock.Stamp(when) });
+            (OnTask ? Current.pauses : D.pauses).Add(new TimeSpanRecord { start = Clock.Stamp(when) });
             Bump();
         }
 
@@ -293,7 +357,7 @@ namespace FocusPlanner
 
         // ---- Second thoughts ----
 
-        public class Step { public string says, id, block, run; public DateTime until; }
+        public class Step { public string says, run; public List<string> blocks; public bool day; public DateTime until; }
 
         /// <summary>The last change that can be taken back, for a few seconds.</summary>
         public Step Undo;
@@ -302,7 +366,13 @@ namespace FocusPlanner
         void Mark(Block b, string verb)
         {
             if (Batch) return;
-            Undo = new Step { says = verb + " \u201c" + b.title + "\u201d", id = b.id, until = Clock.Now.AddSeconds(8), block = Store.Json().Serialize(b), run = Store.Json().Serialize(R) };
+            Undo = Before(verb + " \u201c" + b.title + "\u201d", new[] { b });
+        }
+
+        /// <summary>The blocks and the session as they are now, to come back to.</summary>
+        Step Before(string says, IEnumerable<Block> blocks)
+        {
+            return new Step { says = says, until = Clock.Now.AddSeconds(8), blocks = blocks.Select(b => Store.Json().Serialize(b)).ToList(), run = Store.Json().Serialize(R) };
         }
 
         public void TakeBack()
@@ -310,18 +380,23 @@ namespace FocusPlanner
             var u = Undo;
             if (!CanUndo) return;
             Undo = null;
-            var was = Store.Json().Deserialize<Block>(u.block);
             var run = Store.Json().Deserialize<Run>(u.run);
-            int i = D.blocks.FindIndex(b => b.id == u.id);
-            if (i >= 0) D.blocks[i] = was;
-            else { D.blocks.Add(was); int last = D.log.FindLastIndex(x => x.id == u.id && x.what == "removed"); if (last >= 0) D.log.RemoveAt(last); }
-            if (was.Open() && !Planner.IsFree(D, was.date, was.start, was.len, was.id)) was.start = Planner.NextSlot(D, was.date, was.len, Clock.Now, was.id);
-            if (run.blockId == was.id)
+            Block on = null;
+            foreach (string s in u.blocks)
+            {
+                var was = Store.Json().Deserialize<Block>(s);
+                int i = D.blocks.FindIndex(b => b.id == was.id);
+                if (i >= 0) D.blocks[i] = was;
+                else { D.blocks.Add(was); int last = D.log.FindLastIndex(x => x.id == was.id && x.what == "removed"); if (last >= 0) D.log.RemoveAt(last); }
+                if (was.Open() && !Planner.IsFree(D, was.date, was.start, was.len, was.id)) was.start = Planner.NextSlot(D, was.date, was.len, Clock.Now, was.id);
+                if (run.blockId == was.id) on = was;
+            }
+            if (on != null || u.day)
             {
                 // The session goes on from where it is now; one that was stopped comes back as it was.
                 if (R.phase == run.phase) { R.blockId = run.blockId; R.mode = run.mode; R.pulled = run.pulled; R.running = run.running; }
-                else if (R.phase == "idle") D.run = run;
-                else if (was.status == Status.Active) was.status = Status.Planned;
+                else if (R.phase == "idle") { CloseLast(D.pauses, Clock.Now); D.run = run; }
+                else if (on != null && on.status == Status.Active) on.status = Status.Planned;
             }
             Bump();
         }
@@ -376,17 +451,33 @@ namespace FocusPlanner
 
         public void Remove(Block b) { if (b != null && b.startedAt == null && b.id != R.blockId) { Mark(b, "Removed"); if (b.status == Status.Planned) Record("removed", b, When(b), null); D.blocks.Remove(b); Bump(); } }
 
-        public void EndDay()
+        public void EndDay() { EndDay(new Dictionary<string, string>()); }
+
+        /// <summary>Stops for the day. Unfinished tasks are carried over, but for those that the user says were finished or abandoned.</summary>
+        public void EndDay(IDictionary<string, string> said)
         {
+            var open = Planner.Unfinished(D, Clock.Today);
+            var was = Before("Ended the day", open);
+            was.day = true;
             StopRun();
-            foreach (var b in Planner.Tasks(D, Clock.Today))
-                if (b.Open()) { b.status = b.IsFocus() ? Status.Carried : Status.Lapsed; b.endedAt = Clock.Stamp(Clock.Now); }
+            Batch = true;
+            foreach (var b in open)
+            {
+                string to;
+                if (!said.TryGetValue(b.id, out to)) to = b.IsFocus() ? Status.Carried : Status.Lapsed;
+                if (to == Status.Finished) Finish(b);
+                else { b.status = to; b.endedAt = Clock.Stamp(Clock.Now); }
+            }
+            Batch = false;
+            Undo = was;
             Bump();
         }
 
+        static bool IsOpen(List<TimeSpanRecord> list) { return list.Count > 0 && list[list.Count - 1].end == null; }
+
         static void CloseLast(List<TimeSpanRecord> list, DateTime now)
         {
-            if (list.Count > 0 && list[list.Count - 1].end == null) list[list.Count - 1].end = Clock.Stamp(now);
+            if (IsOpen(list)) list[list.Count - 1].end = Clock.Stamp(now);
         }
 
         /// <summary>True while several changes are made as one: they are saved and shown once, at the end.</summary>

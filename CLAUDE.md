@@ -34,6 +34,7 @@ Run both before a commit. After a change to the look, also view the pictures, in
 - Calm, like the Now view: capsules, one ring, no boxes or tables. Every button must be needed.
 - Labels are plain and literal. One name for one thing: "finish time", "time balance", "carry over".
 - Everything is inside one island in the taskbar. There are no other windows.
+- In the taskbar, every state is the same pill, in the same place and never taller than the taskbar. A break or a session is announced by a soft colour behind it.
 - Colours are in `C`, and building blocks for the views in `U` (both in `src/Ui.cs`). Use these, so that light and dark both work.
 
 ## Where things are

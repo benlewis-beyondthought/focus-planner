@@ -47,7 +47,9 @@ namespace FocusPlanner
         static Map DayBalance(Engine e, string date)
         {
             var m = new Map { { "date", date }, { "weekday", Clock.Parse(date).ToString("dddd", CultureInfo.InvariantCulture) }, { "balance_minutes", Math.Round(Planner.Balance(e.D, date)) }, { "focus_minutes", Math.Round(Planner.ActualFocus(e.D, date)) }, { "planned_minutes", Planner.PlannedFocus(e.D, date) } };
-            double accuracy = Planner.DayAccuracy(e.D, date);
+            double accuracy = Planner.DayAccuracy(e.D, date), paused = Math.Floor(Planner.Paused(e.D, date));
+            if (paused > 0) m["paused_minutes"] = paused;
+            if (Planner.Wasted(e.D, date) > 0) m["wasted_minutes"] = Planner.Wasted(e.D, date);
             if (accuracy > 0) m["accuracy"] = Math.Round(accuracy, 2);
             return m;
         }

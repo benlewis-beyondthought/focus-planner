@@ -42,6 +42,25 @@ When a task is finished before its estimate:
 4. The time saved is added to the day's time balance (see "Time balance").
 5. Do not reward speed against the estimate. Rewards for beating the estimate cause padded estimates and rushed work. Reward estimate accuracy and completion instead.
 
+## Pauses
+
+A pause is time that was planned for work and went to something else. Recording it keeps the day honest.
+
+1. Pausing and resuming are one click each. A pause can start at any time: in a session, or between tasks. A break is never paused; the pause starts when the break ends.
+2. Each pause is recorded by itself. Never ask for a reason, and never warn or scold. A pause that costs effort to record would not be recorded.
+3. A pause counts up where it can be seen, and it stays visible on the day and in the totals. Seeing it is what keeps the user accountable.
+4. A pause is not focus time, and it does not change the time balance.
+5. A pause that is still going when the day ends lasts until the finish time at the most.
+
+## Time wasted
+
+The time spent on sites that the user has named as a waste of time. Seeing it is meant to put the user off.
+
+1. The user chooses the sites. Without any, nothing is watched.
+2. It counts while such a site is in front and the user is at the computer. It starts at zero each day.
+3. It is shown plainly: the number is always in sight, from 0:00, and goes up while it happens. No message, no question, no block.
+4. Only the minutes for each site are saved, never the pages.
+
 ## Time balance
 
 The time balance is what the user has won back or spent today. It goes up when a task is finished under its estimate, and down when a task goes over. It is there to learn how long things take. The aim is a balance near zero: a steady plus means that the estimates are padded.
@@ -125,6 +144,8 @@ Keep live stats minimal. Every number on screen competes with the task.
 - Time balance, with accuracy. Shows whether the day ran ahead of or behind the plan.
 - Actual focus time compared with planned focus time.
 
+- Pauses: how many, and how long in total. Shows what interrupted the plan.
+
 ### Weekly (for planning the next week)
 
 - Estimate accuracy by type of work, with correction prompts, for example "Writing takes 1.4× your estimate".
@@ -171,6 +192,7 @@ The assistant turns a brain dump into a scheduled day. It proposes; the user dec
 4. **Cold start.** Without the user's own data, estimates are guesses. Say so. Mark estimates as "default" until there are enough recorded tasks of that type to calculate a correction factor.
 5. **Overcommitment.** If the planned sessions exceed the available focus time, do not compress breaks. Propose what to move to another day instead.
 6. **Unfinished tasks.** At the end of the day, carry unfinished tasks into the next brain dump. Do not silently reschedule them.
+7. **Ending the day.** The user ends it, with one click; it is offered once the finish time has passed, and never in the middle of a session. Every unfinished task goes to one list, the inbox, so that nothing has to be remembered overnight.
 
 ## Evidence and limits
 

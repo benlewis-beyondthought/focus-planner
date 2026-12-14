@@ -13,6 +13,9 @@ Focus is a time-blocking app for Windows that lives in the taskbar. You plan you
 - **Stats** shows how close your estimates are to the time tasks really take.
 - **Time balance** is the time you have won back or spent today against your estimates.
 - **Finish time** is when you want to stop. Focus and Claude plan only until then.
+- **Pauses** are recorded and shown in amber, so you can see where the time went.
+- **Time wasted** counts the minutes you spend on sites you choose, and shows the total in the taskbar. It is off until you add a site.
+- **End the day** puts unfinished tasks in your inbox, for you to plan again.
 
 | Day | Week |
 |---|---|
@@ -30,6 +33,7 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1
 
 This builds the app from the source, installs it for your Windows user, starts it, and adds the plugin to Claude Code if you have it. No administrator rights are needed.
 
+- **Focus opens when Windows starts.** To turn that off, go to Windows Settings > Apps > Startup.
 - **To update:** run `git pull`, then `install.ps1` again. This restarts Focus, so do it between sessions.
 - **To remove:** run `install.ps1 -Uninstall`. Your plan stays.
 
@@ -47,6 +51,7 @@ Claude reads your plan, and your calendar and email if they are connected. It pr
 ## Your data
 
 - **Your plan stays on your computer**, in `%APPDATA%\FocusPlanner\plan.json`, with daily backups beside it.
+- **Time wasted is off until you add a site.** Focus then reads the address of the browser tab in front, only to compare it with your list. It saves the minutes for each site, never an address.
 - **The app never uses the internet.** It has no account, no tracking and no ads.
 - **When you plan with Claude,** Claude reads your plan, so it becomes part of that chat.
 - **Only your own Windows account** can connect to the running app.

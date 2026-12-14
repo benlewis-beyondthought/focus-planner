@@ -91,6 +91,7 @@ namespace FocusPlanner
         public bool running, pulled;
         public double remaining, total;        // seconds in the current session or break
         public int session, work, rest, streak;
+        public bool hold;                      // the user wants a pause when this break ends
         public string overAck;                 // block whose over-estimate prompt was answered
         public string savedAt;
     }
@@ -100,10 +101,13 @@ namespace FocusPlanner
         public int version = 1;
         public List<Block> blocks = new List<Block>();
         public List<Change> log = new List<Change>();
+        public List<TimeSpanRecord> pauses = new List<TimeSpanRecord>();   // pauses that belong to no task: between tasks, or after one is finished
         public Run run = new Run();
         public Dictionary<string, double> corrections = new Dictionary<string, double>();
         public Dictionary<string, int> ends = new Dictionary<string, int>();       // when the user wants to stop, by date, in minutes; 0: no set time
         public Dictionary<string, int> usualEnds = new Dictionary<string, int>();  // the last choice for each weekday
+        public List<string> sites = new List<string>();                    // the sites that the user calls a waste of time
+        public Dictionary<string, Dictionary<string, double>> wasted = new Dictionary<string, Dictionary<string, double>>();   // the seconds on each, by date
         public bool sound = true, island = true;
         public bool top;                       // the user wants the island at the top of the screen, not in the taskbar
         public double barX;                    // how far along the taskbar it sits
@@ -142,6 +146,9 @@ namespace FocusPlanner
             var d = Json().Deserialize<Data>(json);
             if (d == null || d.blocks == null) throw new InvalidDataException("not a plan file");
             if (d.log == null) d.log = new List<Change>();
+            if (d.pauses == null) d.pauses = new List<TimeSpanRecord>();
+            if (d.sites == null) d.sites = new List<string>();
+            if (d.wasted == null) d.wasted = new Dictionary<string, Dictionary<string, double>>();
             if (d.run == null) d.run = new Run();
             if (d.ends == null) d.ends = new Dictionary<string, int>();
             if (d.usualEnds == null) d.usualEnds = new Dictionary<string, int>();

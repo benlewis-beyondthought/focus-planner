@@ -11,7 +11,7 @@ Say **session**, never any branded name for it. The full method is in [../plan/m
 
 ## The day
 
-Call `get_plan` for that day. In two or three lines: tasks finished out of planned, the time balance with accuracy ("Time balance: +15 min, accuracy 0.80"), and focus time done against planned. If a task has `missed_by_a_lot`, ask why in the same message, once, and record the answer with `update_task` and `reason`. Then list what is unfinished and ask what to do with each: plan it again, or drop it. Change nothing until they answer.
+Call `get_plan` for that day. In two or three lines: tasks finished out of planned, the time balance with accuracy ("Time balance: +15 min, accuracy 0.80"), and focus time done against planned. If there were pauses, add the total ("paused 25 min"), without comment. Do the same for `wasted_minutes`. If a task has `missed_by_a_lot`, ask why in the same message, once, and record the answer with `update_task` and `reason`. Then list what is unfinished and ask what to do with each: plan it again, or drop it. Change nothing until they answer.
 
 ## The week
 
@@ -22,7 +22,9 @@ Call `get_review` (with `week_of` for an earlier week). The user sees the same n
 3. **Focus time per day.** Name a day that stands out, and check the calendar for why (meetings, travel).
 4. **Carried over and abandoned.** If it is rising, too much is planned.
 5. **Time balance per day** (`balance_minutes`) **and `average_miss_minutes`.** The aim is a balance near zero, not a big plus. Whether the average miss shrinks from week to week is the best sign of learning. Never add the days up: each day starts fresh. A plus on most days means the estimates are too long; suggest shorter ones.
-6. **Why tasks missed** (`reasons`). Name the one reason that comes up most, if there is one.
+6. **Pauses** (`paused_minutes`), against the week before. State it plainly and never ask for reasons. Look for a pattern only if it is asked for: `get_plan` for a day lists when its pauses were.
+7. **Time wasted** (`wasted_minutes`), by site, against the week before. The user wants to see it, so never leave it out or soften it. Do not lecture.
+8. **Why tasks missed** (`reasons`). Name the one reason that comes up most, if there is one.
 
 If `caution` is there, say it: the numbers do not compare like for like.
 

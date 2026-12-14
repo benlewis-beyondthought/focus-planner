@@ -13,6 +13,7 @@ namespace FocusPlanner
     {
         readonly Engine e;
         readonly IslandView island;
+        const int Names = 4;   // How many carried-over tasks are named.
         readonly StackPanel col = new StackPanel();
         TextBlock time;
         RoundButton round;
@@ -35,7 +36,7 @@ namespace FocusPlanner
             m = IslandModel.From(e);
             if (finish != null && finishDay != Clock.Today) finish = null;
             if (finish != null) finish.Update();
-            string k = string.Join("|", new[] { m.phase, (finish != null).ToString(), Clock.Today + Planner.Finish(e.D, Clock.Today), m.open ? Planner.Left(e.D, Clock.Now).ToString() : "", m.title, m.meta, m.note, m.act, m.paused.ToString(), m.next == null ? "" : m.next.id,
+            string k = string.Join("|", new[] { m.phase, (finish != null).ToString(), Clock.Today + Planner.Finish(e.D, Clock.Today), m.open ? Planner.Left(e.D, Clock.Now).ToString() : "", m.title, m.meta, m.note, m.act, m.paused.ToString(), m.late.ToString(), m.next == null ? "" : m.next.id,
                 string.Join(",", m.stats.Select(s => s.label + s.value + s.note)), m.why == null ? "" : m.why.id, ledger ? string.Join(",", Planner.Ledger(e.D, Clock.Today).Select(x => x.Key.id + Math.Round(x.Value))) : "" });
             if (k != key)
             {
@@ -65,7 +66,7 @@ namespace FocusPlanner
         void Choose()
         {
             finishDay = Clock.Today;
-            finish = finish == null ? new FinishPicker(e, finishDay, 360) : null;
+            finish = finish == null ? new FinishPicker(e, finishDay, 360, island.EndDay) : null;
             Refresh();
         }
 
@@ -144,40 +145,54 @@ namespace FocusPlanner
                     col.Children.Add(U.At(U.Row(8, start, review), 0, 8, 0, 0));
                 }
             }
-            else if (m.phase == "day") col.Children.Add(U.At(U.Ellipsis(U.Text(m.note, 13, 20, C.Tertiary)), 0, 12, 0, 0));
+            else if (m.phase == "day")
+            {
+                col.Children.Add(U.At(U.Ellipsis(U.Text(m.note, 13, 20, C.Tertiary)), 0, 14, 0, 0));
+                // One is named in that sentence already.
+                if (m.carried.Count > 1) col.Children.Add(U.At(U.Col(2, m.carried.Take(Names).Select(t => (UIElement)U.Ellipsis(U.Text(t, 12, 18, C.Muted))).Concat(m.carried.Count > Names ? new UIElement[] { U.Text("and " + (m.carried.Count - Names) + " more", 12, 18, C.Muted) } : new UIElement[0]).ToArray()), 0, 4, 0, 0));
+                col.Children.Add(U.At(U.Left(U.Pill("Plan tomorrow", false, delegate { island.Act("tomorrow"); })), 0, 14, 0, 0));
+            }
             else if (m.open)
             {
                 bool today = m.act == "add";
-                if (m.waiting > 0) col.Children.Add(U.At(U.Left(U.Pill("Open inbox (" + m.waiting + ")", false, delegate { island.Go("today"); })), 0, 16, 0, 0));
+                if (m.waiting > 0) col.Children.Add(U.At(U.Left(U.Pill("Open inbox (" + m.waiting + ")", false, delegate { island.Inbox(0); })), 0, 16, 0, 0));
                 // The finish time has passed, but the day has not.
                 if (!today && Planner.Left(e.D, Clock.Now) == 0 && Clock.Now.Hour < 23) col.Children.Add(U.At(U.Left(U.Pill("Work later today", false, Choose)), 0, 16, 0, 0));
                 if (m.waiting == 0 && finish == null && (today || Planner.Tasks(e.D, Clock.Day(Clock.Now.AddDays(1))).Count == 0)) col.Children.Add(U.At(U.Text(today ? "Click an hour to add a task, or ask Claude to plan the day" : "Add tasks for tomorrow, or ask Claude to plan it", 12, 16, C.Muted), 0, 14, 0, 0));
             }
 
+            if (m.late) col.Children.Add(U.At(U.Left(U.Pill("End the day", false, island.EndDay)), 0, 16, 0, 0));
             if (m.why != null) col.Children.Add(U.At((FrameworkElement)Ask(e, m.why), 0, 16, 0, 0));
             if (m.stats.Count == 0) { col.Children.Add(new Border { Height = 4 }); return; }
             var stats = new Grid { Margin = new Thickness(0, 18, 0, 0) };
+            // Up to four fit in a row.
+            int across = m.stats.Count <= 4 ? m.stats.Count : 3;
+            // The name of a task needs more room than a number.
+            bool named = across == 4 && m.stats[0].value.Length > 9;
+            for (int i = 0; i < across; i++) stats.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(!named ? 1 : i == 0 ? 1.24 : i == 1 ? 1.05 : i == 2 ? 0.81 : 0.9, GridUnitType.Star) });
             for (int i = 0; i < m.stats.Count; i++)
             {
-                stats.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                int at = i % across;
+                if (at == 0) stats.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                double under = i < across ? 0 : 14;
                 var list = m.stats[i].label == IslandModel.Balance ? Planner.Ledger(e.D, Clock.Today) : null;
                 bool opens = list != null && list.Count > 0;
                 UIElement label = U.Ellipsis(U.Text(m.stats[i].label, 11, 16, C.Soft, 500));
                 if (opens) label = U.Row(2, label, U.Icon(ledger ? "M4 8.5L7 5.5l3 3" : "M4 5.5L7 8.5l3-3", 14, C.Soft));
                 var st = U.Col(0, label, U.Ellipsis(U.Text(m.stats[i].value, 13, 20, C.Text, 500)));
                 if (m.stats[i].note != null) st.Children.Add(U.Ellipsis(U.Text(m.stats[i].note, 11, 16, C.Soft)));
-                st.Margin = new Thickness(4.0 * i, 0, 8 - 4.0 * i, 0);
+                st.Margin = new Thickness(4.0 * at, under, 8 - 4.0 * at, 0);
                 FrameworkElement cell = st;
                 if (opens)
                 {
                     st.Margin = new Thickness(0);
                     var b = U.Button(st, C.Clear, C.Fill, 8, new Thickness(8, 4, 4, 4), delegate { ledger = !ledger; Refresh(); });
                     b.HorizontalContentAlignment = HorizontalAlignment.Stretch;
-                    b.Margin = new Thickness(4.0 * i - 8, -4, 4 - 4.0 * i, -4);
+                    b.Margin = new Thickness(4.0 * at - 8, under - 4, 4 - 4.0 * at, -4);
                     b.VerticalAlignment = VerticalAlignment.Top;
                     cell = U.Named(b, IslandModel.Balance + " " + m.stats[i].value + ". " + (ledger ? "Hide" : "Show") + " the tasks");
                 }
-                Grid.SetColumn(cell, i);
+                Grid.SetColumn(cell, at); Grid.SetRow(cell, i / across);
                 stats.Children.Add(cell);
             }
             col.Children.Add(stats);
@@ -196,7 +211,7 @@ namespace FocusPlanner
         {
             bool over = b.SavedMin() < 0;
             var said = U.Mid(U.Ellipsis(U.Text(Fmt.Saved(Math.Abs(b.SavedMin())) + (over ? " over" : " under") + " on " + b.title + ". Why?", 13, 20, C.Tertiary)));
-            var skip = U.IconButton("M4 4l6 6M10 4l-6 6", "Skip", C.Clear, C.Fill, 24, delegate { e.Explain(b, ""); });
+            var skip = U.IconButton(U.IconCross, "Skip", C.Clear, C.Fill, 24, delegate { e.Explain(b, ""); });
             var answers = (over ? Why.Over : Why.Under).Select(r => (FrameworkElement)U.Pill(Why.Label(r), false, 28, delegate { e.Explain(b, r); }));
             return U.Col(8, U.Cols("*a", said, skip), U.Wrapped(6, answers));
         }
@@ -286,16 +301,6 @@ namespace FocusPlanner
             var b = e.Current;
             e.AnswerOver();
             island.Add(null, b.title + ", part 2", b.type, null);
-        }
-    }
-
-    /// <summary>One question, asked inside the island.</summary>
-    public class AskPage : IslandPage
-    {
-        public AskPage(string title, string text, string yes, Action action, Action no)
-        {
-            Root = U.Col(0, U.Text(title, 14, 20, C.Text, 600), U.Wrap(U.Text(text, 13, 20, C.Muted)),
-                U.At(U.Row(8, U.Pill(yes, true, delegate { action(); no(); }), U.Pill("Cancel", false, no)), 0, 16, 0, 4));
         }
     }
 }

@@ -139,12 +139,14 @@ namespace FocusPlanner
                 U.Put(canvas, U.Box(6, 6, C.Accent, 3), X(i) - 5, Math.Round(Y(mins)) - 3).IsHitTestVisible = false;
             }
 
-            var waiting = Planner.Inbox(e.D, Clock.Today).FirstOrDefault();
-            string f = waiting != null ? waiting.id + waiting.status : all.Count == 0 ? "empty" : "";
+            // When today is over, they go to tomorrow.
+            int ahead = Planner.AllResolved(e.D, Clock.Today) ? 1 : 0;
+            var waiting = InboxPage.List(e, ahead);
+            string f = waiting.Count > 0 ? ahead + string.Join(",", waiting.Select(w => w.id)) : all.Count == 0 ? "empty" : "";
             if (f == footKey && f != "") return;
             footKey = f;
             U.Show(foot, f != "");
-            foot.Content = waiting != null ? TodayPage.Waiting(e, island, waiting) : U.Mid(U.Text("Click a time to add a task, or ask Claude to plan the week", 12, 16, C.Muted));
+            foot.Content = waiting.Count > 0 ? InboxPage.Below(e, island, waiting, ahead) : U.Mid(U.Text("Click a time to add a task, or ask Claude to plan the week", 12, 16, C.Muted));
         }
 
         static double Focus(IEnumerable<Block> day) { return day.Where(b => b.IsFocus()).Sum(b => (double)b.SessionsHere() * b.work); }

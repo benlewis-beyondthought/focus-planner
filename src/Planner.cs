@@ -50,6 +50,9 @@ namespace FocusPlanner
             return s / 60 + ":" + (s % 60).ToString("00");
         }
 
+        /// <summary>Time that counts up: "4:12", then "1h 5m".</summary>
+        public static string Timer(double seconds) { int s = Math.Max(0, (int)seconds); return s < 3600 ? s / 60 + ":" + (s % 60).ToString("00") : Dur(Math.Floor(s / 60.0)); }
+
         public static string Ratio(double r) { return r.ToString("0.00", Inv); }
         public static string Short(double r) { return r.ToString("0.#", Inv); }
         public static string Count(int n, string one, string many) { return n + " " + (n == 1 ? one : many); }
@@ -76,7 +79,10 @@ namespace FocusPlanner
         public double Accuracy { get { return est > 0 ? actual / est : 0; } }
     }
 
-    public class DayFocus { public DateTime date; public double actual, planned; }
+    public class DayFocus { public DateTime date; public double actual, planned, paused; }
+
+    /// <summary>A pause, in minutes from midnight.</summary>
+    public class Pause { public double from, to; }
 
     /// <summary>The planning rules: estimates, scheduling, saved time, weekly patterns. No UI, no state.</summary>
     public static class Planner
@@ -99,9 +105,14 @@ namespace FocusPlanner
         /// <summary>When the user wants to stop on a day, or -1: not set. Without a choice for the day, it is the last one for that weekday.</summary>
         public static int Finish(Data d, string date)
         {
+            return !d.ends.ContainsKey(date) && string.CompareOrdinal(date, Clock.Today) < 0 ? -1 : Wanted(d, date);
+        }
+
+        /// <summary>The same, also for a day that is over.</summary>
+        public static int Wanted(Data d, string date)
+        {
             int at;
             if (d.ends.TryGetValue(date, out at)) return at > 0 ? at : -1;
-            if (string.CompareOrdinal(date, Clock.Today) < 0) return -1;
             return d.usualEnds.TryGetValue(Clock.Parse(date).DayOfWeek.ToString(), out at) ? at : -1;
         }
 
@@ -172,6 +183,48 @@ namespace FocusPlanner
         public static double PlannedFocus(Data d, string date) { return Day(d, date).Where(b => b.IsFocus()).Sum(b => (double)b.SessionsHere() * b.work); }
         public static double ActualFocus(Data d, string date) { return Day(d, date).Sum(b => b.focusSec) / 60.0; }
 
+        /// <summary>The tasks of a day that still wait for an outcome.</summary>
+        public static List<Block> Unfinished(Data d, string date) { return Tasks(d, date).Where(b => b.Open()).ToList(); }
+
+        /// <summary>The finish time has passed, and there are still tasks on today's plan.</summary>
+        public static bool Late(Data d, DateTime now) { return Left(d, now) == 0 && Unfinished(d, Clock.Day(now)).Count > 0; }
+
+        /// <summary>The pauses of a day, first to last, with the one that is going on. One of less than a minute is left out.</summary>
+        public static List<Pause> Pauses(Data d, string date)
+        {
+            bool still = d.run.phase == "focus" && !d.run.running;
+            var all = new List<Pause>();
+            Action<TimeSpanRecord, bool> add = (p, running) =>
+            {
+                if (!p.start.StartsWith(date, StringComparison.Ordinal) || (p.end == null && !running)) return;
+                DateTime from = Clock.Parse(p.start), to = p.end == null ? Clock.Now : Clock.Parse(p.end);
+                if (to.Date > from.Date) to = from.Date.AddDays(1);
+                if (running && p.end == null || (to - from).TotalMinutes >= 1) all.Add(new Pause { from = from.TimeOfDay.TotalMinutes, to = (to - from.Date).TotalMinutes });
+            };
+            foreach (var b in d.blocks.Where(b => b.date == date)) foreach (var p in b.pauses) add(p, still && d.run.mode == "task" && d.run.blockId == b.id);
+            foreach (var p in d.pauses) add(p, still || d.run.phase == "idle");
+            return all.OrderBy(p => p.from).ToList();
+        }
+
+        /// <summary>The time of a day that went to pauses, in minutes.</summary>
+        public static double Paused(Data d, string date) { return Pauses(d, date).Sum(p => p.to - p.from); }
+
+        /// <summary>The minutes of a day on each time-wasting site.</summary>
+        public static Dictionary<string, double> WastedOn(Data d, string date)
+        {
+            Dictionary<string, double> day;
+            return d.wasted.TryGetValue(date, out day) ? day.ToDictionary(x => x.Key, x => x.Value / 60) : new Dictionary<string, double>();
+        }
+
+        /// <summary>The time wasted on a day, in whole minutes.</summary>
+        public static double Wasted(Data d, string date) { return Math.Floor(WastedOn(d, date).Values.Sum()); }
+
+        /// <summary>The same for the seven days from a Monday: the sites, the worst first.</summary>
+        public static List<KeyValuePair<string, double>> WastedInWeek(Data d, DateTime monday)
+        {
+            return Enumerable.Range(0, 7).SelectMany(i => WastedOn(d, Clock.Day(monday.AddDays(i)))).GroupBy(x => x.Key).Select(g => new KeyValuePair<string, double>(g.Key, Math.Floor(g.Sum(x => x.Value)))).Where(x => x.Value >= 1).OrderByDescending(x => x.Value).ToList();
+        }
+
         /// <summary>The time balance of a day. It starts at zero, goes up when a task is finished under its estimate, and down when a task goes over. Near zero is best: the estimates were right.</summary>
         public static double Balance(Data d, string date) { return Day(d, date).Sum(b => Won(b)); }
 
@@ -239,10 +292,10 @@ namespace FocusPlanner
             return Day(d, Clock.Day(now)).FirstOrDefault(b => b.id != except && b.status == Status.Planned && (b.IsTask() || (b.kind == Kind.Event && b.start > m)));
         }
 
-        /// <summary>New tasks without an estimate, and unfinished ones from earlier days. They wait for a decision and are never scheduled silently.</summary>
-        public static List<Block> Inbox(Data d, string today)
+        /// <summary>What could be planned on a day: new tasks without an estimate, and unfinished ones from the days before it. They wait for a decision and are never scheduled silently.</summary>
+        public static List<Block> Inbox(Data d, string date)
         {
-            return d.blocks.Where(b => b.status == Status.Inbox || (b.status == Status.Carried && !b.placed && string.CompareOrdinal(b.date, today) < 0)).OrderBy(b => b.date).ToList();
+            return d.blocks.Where(b => b.status == Status.Inbox || (b.status == Status.Carried && !b.placed && string.CompareOrdinal(b.date, date) < 0)).OrderBy(b => b.date).ToList();
         }
 
         // ---- The week ----
@@ -310,7 +363,7 @@ namespace FocusPlanner
             for (int i = 0; i < 7; i++)
             {
                 string day = Clock.Day(m.AddDays(i));
-                list.Add(new DayFocus { date = m.AddDays(i), actual = ActualFocus(d, day), planned = PlannedFocus(d, day) });
+                list.Add(new DayFocus { date = m.AddDays(i), actual = ActualFocus(d, day), planned = PlannedFocus(d, day), paused = Paused(d, day) });
             }
             return list;
         }

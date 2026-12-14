@@ -61,7 +61,7 @@ namespace FocusPlanner
                         return Result(id, new Map
                         {
                             { "protocolVersion", Version(Get(p, "protocolVersion") as string) }, { "capabilities", new Map { { "tools", new Map() } } },
-                            { "serverInfo", new Map { { "name", "focus" }, { "title", "Focus" }, { "version", "1.3.0" } } }, { "instructions", Instructions }
+                            { "serverInfo", new Map { { "name", "focus" }, { "title", "Focus" }, { "version", "1.4.0" } } }, { "instructions", Instructions }
                         });
                     case "ping": return Result(id, new Map());
                     case "tools/list": return Result(id, new Map { { "tools", Json.DeserializeObject(Resource("tools.json")) } });

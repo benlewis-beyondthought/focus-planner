@@ -13,6 +13,7 @@ namespace FocusPlanner
     {
         public class Part { public double from, to; public string kind; }
 
+        List<Pause> pauses = new List<Pause>();
         List<Part> parts = new List<Part>();
         double start = 0, end = 1440, now;
         readonly double thick;
@@ -28,6 +29,7 @@ namespace FocusPlanner
             now = t.TimeOfDay.TotalMinutes;
             parts = Parts(d, Clock.Day(t), now);
             start = parts[0].from; end = parts[parts.Count - 1].to;
+            pauses = Planner.Pauses(d, Clock.Day(t));
             InvalidateVisual();
         }
 
@@ -81,6 +83,16 @@ namespace FocusPlanner
             double H = thick;
             double k = ActualWidth / (end - start), y = (Height - H) / 2;
             bool today = now > start && now < end;
+            // A pause is a cut in the line, in its own colour.
+            var cuts = new List<double[]>();
+            foreach (var p in pauses)
+            {
+                bool going = today && p.to >= now - 0.1;
+                double to = going ? (now - start) * k - 3 : (p.to - start) * k - 1, x = Math.Min((p.from - start) * k + 1, to - 4);
+                if (x < 0 || to > ActualWidth) continue;
+                cuts.Add(new[] { x, to });
+                dc.DrawRoundedRectangle(U.B(C.Amber), null, new Rect(x, y, to - x, H), Math.Min(H, to - x) / 2, Math.Min(H, to - x) / 2);
+            }
             foreach (var p in parts)
             {
                 // Next to the present there is a little more room, so that its mark stands free.
@@ -88,8 +100,14 @@ namespace FocusPlanner
                 if (to - x < 0.5) continue;
                 Brush fill = p.kind == "done" ? U.B(C.Done) : p.kind == "now" ? U.B(C.Accent) : p.kind == "next" ? C.Tint(U.B(C.Accent).Color, 0.35)
                     : p.kind == "planned" ? C.Faint(0.42) : p.kind == "missed" ? C.Faint(0.2) : C.Faint(p.to <= now ? 0.07 : 0.15);
-                double r = Math.Min(H, to - x) / 2;
-                dc.DrawRoundedRectangle(fill, null, new Rect(x, y, to - x, H), r, r);
+                foreach (var c in cuts.Concat(new[] { new[] { to + 2, double.PositiveInfinity } }).OrderBy(c => c[0]))
+                {
+                    double left = Math.Min(to, c[0] - 2);
+                    double r = Math.Min(H, left - x) / 2;
+                    if (left - x >= 1) dc.DrawRoundedRectangle(fill, null, new Rect(x, y, left - x, H), r, r);
+                    if (c[1] + 2 > x) x = c[1] + 2;
+                    if (x >= to) break;
+                }
             }
             if (today) dc.DrawRoundedRectangle(U.B(C.Accent), null, new Rect((now - start) * k - 1.25, 0, 2.5, Height), 1.25, 1.25);
         }
@@ -168,7 +186,7 @@ namespace FocusPlanner
             ring.Show(m);
             U.Show(ring, m.showTime);
             string does = m.act == "start" ? "Start" : m.act == "pause" ? "Pause" : m.act == "resume" ? "Resume" : m.act == "finish" ? "Finish" : m.act == "tomorrow" ? "Tomorrow" : "Add task";
-            U.Named(this, m.act == "pause" || m.act == "resume" ? does + " session" : size > 40 || (m.act != "start" && m.act != "finish") ? does : does + " " + m.name);
+            U.Named(this, (m.act == "pause" || m.act == "resume") && m.phase != "idle" ? does + " session" : size > 40 || (m.act != "start" && m.act != "finish") ? does : does + " " + m.name);
             ToolTip = m.act == "open" ? null : does;
             // It is a button only when there is something to do with it.
             IsHitTestVisible = Focusable = m.act != "open";
@@ -207,7 +225,10 @@ namespace FocusPlanner
 
         readonly Tap face;
         readonly RoundButton go;
-        readonly TextBlock label, end;
+        readonly TextBlock label, end, detail, wasted;
+        /// <summary>The time wasted today, in a place of its own.</summary>
+        readonly FrameworkElement lost;
+        readonly Grid all;
         readonly DayStrip strip = new DayStrip(10, 4);
         readonly StackPanel words;
         /// <summary>While the island is open: an arrow, and how far the session is. Everything else is in the island.</summary>
@@ -215,7 +236,9 @@ namespace FocusPlanner
         readonly SessionRing ring = new SessionRing(28);
         readonly Spring width;
         string says;
-        bool placed, open;
+        /// <summary>The colour of an announcement, behind everything.</summary>
+        readonly Border wash = new Border { CornerRadius = new CornerRadius(Round), Opacity = 0, IsHitTestVisible = false };
+        bool placed, open, told, detailed;
 
         /// <summary>As wide as what it says.</summary>
         public double Want { get; private set; }
@@ -227,25 +250,62 @@ namespace FocusPlanner
 
             label = U.Ellipsis(U.Text("", 13, 18, C.Text, 600));
             end = U.At(U.Text("", 12, 18, C.Muted, 500), 12, 0, 0, 0);
-            words = U.Col(1, U.Cols("*a", label, end), strip);
-            face = U.Button(words, Quiet, C.Hover, Round, new Thickness(43, 0, 12, 0), toggle);
+            // The second line is the day. While something is announced, it is what to know about it, in the same place.
+            detail = U.Mid(U.Ellipsis(U.Text("", 11, 14, C.Tertiary, 500)));
+            detail.Opacity = 0;
+            strip.VerticalAlignment = VerticalAlignment.Center;
+            var second = new Grid { Height = 14 };
+            second.Children.Add(strip); second.Children.Add(detail);
+            wasted = U.Text("", 13, 18, C.Text, 600);
+            var line = new Border { Width = 1, Height = 24, Background = C.Faint(0.16), Margin = new Thickness(14, 0, 14, 0), VerticalAlignment = VerticalAlignment.Center };
+            lost = U.Cols("aa", line, U.Col(0, wasted, U.Text("Time wasted", 11, 14, C.Muted, 500)));
+            words = U.Col(0, U.Cols("*a", label, end), second);
+            all = U.Cols("*a", words, lost);
+            face = U.Button(all, Quiet, C.Hover, Round, new Thickness(43, 0, 12, 0), toggle);
             face.HorizontalContentAlignment = HorizontalAlignment.Stretch;
             go = new RoundButton(28, act) { HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(6, 0, 0, 0) };
 
             fold.Children.Add(ring); fold.Children.Add(U.Icon("M3.5 5.5L7 9l3.5-3.5", 14, C.Muted, 1.75, false));
-            Children.Add(face); Children.Add(go); Children.Add(fold);
+            Children.Add(wash); Children.Add(face); Children.Add(go); Children.Add(fold);
             MouseEnter += delegate { go.Near(true); };
             MouseLeave += delegate { go.Near(false); };
         }
 
-        public void Show(IslandModel m, Engine e, bool isOpen)
+        /// <summary>The colour behind an announcement: a break, a session, or a task that is over its estimate.</summary>
+        public static Brush Wash(string phase) { return C.Tint(U.B(phase == "over" ? C.Amber : phase == "break" || phase == "day" ? C.Done : C.Accent).Color, WashAlpha); }
+        public static double WashAlpha { get { return C.Dark ? 0.26 : 0.16; } }
+
+        static void Turn(UIElement el, double to, int ms, bool animate)
         {
+            if (animate && Motion.On) { Motion.Fade(el, to, ms, 0); return; }
+            el.BeginAnimation(OpacityProperty, null); el.Opacity = to;
+        }
+
+        /// <param name="tell">A session or a break has just begun: say so for a moment, without changing size or place.</param>
+        public void Show(IslandModel m, Engine e, bool isOpen, bool tell)
+        {
+            // On a time-wasting site the pill stays in colour, and the time counts up.
+            bool lit = tell || (m.wasting && !isOpen);
+            if (lit) wash.Background = Wash(tell ? m.phase : "over");
+            if (told != lit) { told = lit; Turn(wash, lit ? 1 : 0, lit ? 260 : 700, placed); }
+            wasted.Text = m.wasted;
+            U.Show(lost, m.wasted != "");
+            // Nothing is said twice.
+            bool more = tell && m.meta != "" && m.meta != m.trailing;
+            if (more) detail.Text = m.meta;
+            if (detailed != more)
+            {
+                detailed = more;
+                Turn(strip, more ? 0 : 1, more ? 160 : 420, placed);
+                Turn(detail, more ? 1 : 0, more ? 260 : 200, placed);
+            }
             label.Foreground = U.B(m.paused ? C.Muted : C.Text);
-            end.Foreground = U.B(m.showTime && !m.paused ? C.Text : C.Muted);
+            end.Foreground = U.B(m.showTime || m.paused ? C.Text : C.Muted);
             bool turned = says != null && says != m.name;
             says = m.name;
             label.Text = m.name; end.Text = m.trailing;
-            U.Show(end, m.trailing != "");
+            bool ends = m.trailing != "" && !(more && m.phase == "idle");
+            U.Show(end, ends);
             if (turned && Motion.On && !isOpen) { words.BeginAnimation(OpacityProperty, null); words.Opacity = 0; Motion.Fade(words, 1, 260, 0); }
             strip.Show(e.D, Clock.Now);
             go.Show(m, IsMouseOver);
@@ -255,16 +315,20 @@ namespace FocusPlanner
                 open = isOpen;
                 face.Background = U.B(open ? C.Hover : Quiet);
                 U.Show(go, !open); U.Show(fold, open);
-                words.BeginAnimation(OpacityProperty, null);
-                if (Motion.On && placed) Motion.Fade(words, open ? 0 : 1, open ? 90 : 240, open ? 0 : 80); else words.Opacity = open ? 0 : 1;
+                all.BeginAnimation(OpacityProperty, null);
+                if (Motion.On && placed) Motion.Fade(all, open ? 0 : 1, open ? 90 : 240, open ? 0 : 80); else all.Opacity = open ? 0 : 1;
             }
-            U.Named(face, m.name + (m.trailing == "" ? "" : ", " + m.trailing + (m.showTime ? " left" : "")) + (open ? ". Hide details" : ". Show details"));
+            U.Named(face, m.name + (m.trailing == "" ? "" : ", " + m.trailing + (m.showTime && !m.paused ? " left" : "")) + (m.wasted == "" || m.wasting ? "" : ", " + m.wasted + " wasted") + (open ? ". Hide details" : ". Show details"));
 
             var any = new Size(double.PositiveInfinity, double.PositiveInfinity);
             label.Measure(any); end.Measure(any);
             // A running clock keeps its room, so nothing twitches as the digits change.
-            double text = label.DesiredSize.Width + (m.trailing == "" ? 0 : Math.Max(m.showTime ? 48 : 0, end.DesiredSize.Width));
-            Want = Math.Min(300, Math.Ceiling((43 + Math.Max(140, text + 4) + 12) / 2) * 2);
+            if (more) detail.Measure(any);
+            lost.Measure(any);
+            double text = Math.Max(more ? detail.DesiredSize.Width : 0, label.DesiredSize.Width + (!ends ? 0 : Math.Max(m.showTime || m.paused ? 48 : 0, end.DesiredSize.Width)));
+            // A break or a pause belongs to its task: the pill stays as wide as it was, so the day's line does not move.
+            double least = m.phase == "break" || m.phase == "finished" || m.paused || tell ? Want : 0;
+            Want = Math.Max(least, Math.Min(300, Math.Ceiling((43 + Math.Max(140, text + 4) + 12) / 2) * 2) + Math.Ceiling(lost.DesiredSize.Width / 2) * 2);
             double to = open ? 40 : Want;
             if (!placed) { placed = true; width.Jump(to); } else if (to != width.Target(0)) width.Go(0.36, 0.82, to);
         }

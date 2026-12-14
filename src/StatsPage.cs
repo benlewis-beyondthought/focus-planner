@@ -13,14 +13,15 @@ namespace FocusPlanner
     {
         const double Inner = 360;
         readonly Engine e;
+        readonly IslandView island;
         readonly ContentControl body = new ContentControl { Focusable = false };
         string key = "";
         int weeks;   // 0 is this week, -1 the one before.
         int chart;   // 0 is the time balance, 1 is focus time.
 
-        public StatsPage(Engine e)
+        public StatsPage(Engine e, IslandView island)
         {
-            this.e = e;
+            this.e = e; this.island = island;
             Width = Inner + 40;
             Root = body;
             Refresh();
@@ -28,7 +29,7 @@ namespace FocusPlanner
 
         public override void Refresh()
         {
-            string k = e.Version + Clock.Today + weeks;
+            string k = e.Version + Clock.Today + weeks + "|" + Planner.Wasted(e.D, Clock.Today);
             if (k == key) return;
             key = k;
             // An earlier week is read as it ended.
@@ -38,16 +39,18 @@ namespace FocusPlanner
             var patterns = weeks == 0 ? Planner.Patterns(e.D, now) : new List<Pattern>();
 
             var parts = new List<UIElement> { Heading(monday) };
-            if (rows.Count == 0 && patterns.Count == 0 && days.All(d => d.planned == 0 && d.actual == 0) && !Planner.InWeek(e.D, monday).Any()) parts.Add(Empty());
+            if (rows.Count == 0 && patterns.Count == 0 && days.All(d => d.planned == 0 && d.actual == 0) && !Planner.InWeek(e.D, monday).Any() && Planner.WastedInWeek(e.D, monday).Count == 0) parts.Add(Empty());
             else
             {
                 if (rows.Count > 0) parts.Add(Summary(rows));
                 parts.Add(Days(days, monday));
-                if (rows.Count + patterns.Count > 0) parts.Add(Types(rows, patterns));
+                if (rows.Count + patterns.Count > 0) if (e.D.sites.Count > 0 || Planner.WastedInWeek(e.D, monday).Count > 0) parts.Add(Wasted(monday));
+                parts.Add(Types(rows, patterns));
                 var notes = new List<UIElement>();
-                string reasons = Reasons(monday), left = Unfinished(monday);
+                string reasons = Reasons(monday), left = Unfinished(monday), paused = Pauses(days, monday);
                 if (reasons != null) notes.Add(U.Wrap(U.Text(reasons, 12, 16, C.Muted)));
                 if (left != null) notes.Add(U.Text(left, 12, 16, C.Muted));
+                if (paused != null) notes.Add(U.Text(paused, 12, 16, C.Muted));
                 if (rows.Count > 0 && !Planner.SameIntervals(e.D, now)) notes.Add(U.Wrap(U.Text("Session lengths changed during the week, so the numbers don't compare like for like.", 12, 16, C.Muted)));
                 if (notes.Count > 0) parts.Add(U.Col(4, notes.ToArray()));
             }
@@ -112,7 +115,7 @@ namespace FocusPlanner
             {
                 chart = i;
                 pick.Select(i);
-                legend.Content = i == 0 ? U.Row(12, Key(C.Accent, "Saved"), Key(C.Amber, "Spent")) : U.Row(12, Key(C.Accent, "Done"), Key(C.Grip, "Planned"));
+                legend.Content = i == 0 ? U.Row(12, Key(C.Accent, "Saved"), Key(C.Amber, "Spent")) : days.Any(d => d.paused >= 1) ? U.Row(12, Key(C.Accent, "Done"), Key(C.Amber, "Paused"), Key(C.Grip, "Planned")) : U.Row(12, Key(C.Accent, "Done"), Key(C.Grip, "Planned"));
                 plot.Content = i == 0 ? BalanceChart(days, monday) : FocusChart(days);
             };
             pick = new Segmented(new[] { "Time balance", "Focus time" }, false, i => show(i));
@@ -163,15 +166,16 @@ namespace FocusPlanner
         static UIElement FocusChart(List<DayFocus> days)
         {
             const double plot = 88, bar = 28;
-            double top = Math.Max(120, days.Max(d => Math.Max(d.actual, d.planned))), scale = plot / top, slot = Inner / days.Count;
+            double top = Math.Max(120, days.Max(d => Math.Max(d.actual, d.planned) + d.paused)), scale = plot / top, slot = Inner / days.Count;
             var c = new Canvas { Width = Inner, Height = ChartH };
             for (int i = 0; i < days.Count; i++)
             {
                 var d = days[i];
                 double mid = slot * i + slot / 2, y = 18 + plot;
-                // From the bottom up: done, then what is left of the plan.
+                // From the bottom up: done, what went to pauses, then what is left of the plan.
                 var pieces = new List<KeyValuePair<double, string>>();
                 if (d.actual >= 1) pieces.Add(new KeyValuePair<double, string>(d.actual, C.Accent));
+                if (d.paused >= 1) pieces.Add(new KeyValuePair<double, string>(d.paused, C.Amber));
                 if (d.planned - d.actual >= 1) pieces.Add(new KeyValuePair<double, string>(d.planned - d.actual, C.Fill));
                 if (pieces.Count == 0) U.Put(c, U.Box(bar, 6, C.Fill, 3), mid - bar / 2, y - 6);
                 foreach (var p in pieces)
@@ -184,7 +188,7 @@ namespace FocusPlanner
                 double shown = d.actual >= 1 ? d.actual : d.planned;
                 if (shown >= 1) Centre(c, U.Text(Fmt.Dur(shown), 11, 16, d.actual >= 1 ? C.Muted : C.Soft), mid, slot, y - 16);
 
-                Day(c, d.date, mid, slot, i, Fmt.DurFull(d.actual) + (d.planned > 0 ? " of " + Fmt.DurFull(d.planned) + " planned" : " of focus"));
+                Day(c, d.date, mid, slot, i, Fmt.DurFull(d.actual) + (d.planned > 0 ? " of " + Fmt.DurFull(d.planned) + " planned" : " of focus") + (d.paused >= 1 ? ", paused " + Fmt.Dur(d.paused) : ""));
             }
             return c;
         }
@@ -207,6 +211,21 @@ namespace FocusPlanner
             // A pattern in work that has not come up yet this week.
             foreach (var p in patterns.Where(p => rows.All(r => r.type != p.type))) all.Add(Type(p.type, null, p, most));
             return U.Col(14, all.ToArray());
+        }
+
+        // ---- Time wasted ----
+
+        /// <summary>The time on each time-wasting site, the worst first.</summary>
+        UIElement Wasted(DateTime monday)
+        {
+            var sites = Planner.WastedInWeek(e.D, monday);
+            double all = sites.Sum(s => s.Value), before = Planner.WastedInWeek(e.D, monday.AddDays(-7)).Sum(s => s.Value);
+            string said = Fmt.Dur(all) + (before >= 1 ? " · " + Fmt.Dur(before) + " the week before" : "");
+            var edit = U.Named(U.Pill("Sites", false, 24, island.Sites), "Choose the sites");
+            var col = new List<UIElement> { U.Cols("a*a", U.Mid(U.Text("Time wasted", 12, 16, C.Soft, 500)), U.Mid(U.At(U.Ellipsis(U.Text(said, 12, 16, C.Muted)), 8, 0, 0, 0)), edit) };
+            foreach (var s in sites)
+                col.Add(U.Col(6, U.Cols("*a", U.Ellipsis(U.Text(s.Key, 13, 18, C.Text, 500)), U.Text(Fmt.Dur(s.Value), 13, 18, C.Text, 600)), U.Left(U.Box(Math.Max(6, Math.Round(Inner * s.Value / sites[0].Value)), 6, C.Amber, 3))));
+            return U.Col(14, col.ToArray());
         }
 
         static FrameworkElement Last(TextBlock t) { t.Width = 62; t.TextAlignment = TextAlignment.Right; return t; }
@@ -244,6 +263,15 @@ namespace FocusPlanner
         {
             var said = Planner.InWeek(e.D, monday).Where(b => Planner.BigMiss(b) && !string.IsNullOrEmpty(b.reason)).GroupBy(b => b.reason).OrderByDescending(g => g.Count()).Select(g => Why.Label(g.Key).ToLowerInvariant() + " (" + g.Count() + ")").ToList();
             return said.Count == 0 ? null : "Why tasks missed: " + string.Join(", ", said);
+        }
+
+        /// <summary>"Paused 5 times, 1h 20m · 2h the week before". Null when there was no pause.</summary>
+        string Pauses(List<DayFocus> days, DateTime monday)
+        {
+            double all = Math.Floor(days.Sum(d => d.paused)), before = Math.Floor(Planner.WeekDays(e.D, monday.AddDays(-7)).Sum(d => d.paused));
+            if (all < 1) return null;
+            int times = days.Sum(d => Planner.Pauses(e.D, Clock.Day(d.date)).Count);
+            return "Paused " + (times == 1 ? "once" : times + " times") + ", " + Fmt.Dur(all) + (before >= 1 ? " · " + Fmt.Dur(before) + " the week before" : "");
         }
 
         /// <summary>Null when there is nothing to say.</summary>

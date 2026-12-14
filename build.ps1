@@ -49,7 +49,7 @@ if (-not (Test-Path $ico)) {
 }
 
 $refs = 'System.dll', 'System.Core.dll', 'System.Drawing.dll', 'System.Windows.Forms.dll', 'System.Web.Extensions.dll', 'System.Xaml.dll',
-    'WPF\PresentationCore.dll', 'WPF\PresentationFramework.dll', 'WPF\WindowsBase.dll', 'WPF\UIAutomationTypes.dll' | ForEach-Object { '/r:' + (Join-Path $fw $_) }
+    'WPF\PresentationCore.dll', 'WPF\PresentationFramework.dll', 'WPF\WindowsBase.dll', 'WPF\UIAutomationTypes.dll', 'WPF\UIAutomationClient.dll' | ForEach-Object { '/r:' + (Join-Path $fw $_) }
 $common = @('/nologo', '/optimize+', '/platform:anycpu', '/codepage:65001', "/win32manifest:$root\src\app.manifest", "/resource:$root\src\Look.xaml,Look.xaml") + $refs
 
 & $csc @common /target:winexe "/win32icon:$ico" "/out:$bin\FocusPlanner.exe" "$root\src\*.cs"

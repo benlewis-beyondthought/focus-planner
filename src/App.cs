@@ -10,7 +10,7 @@ using Forms = System.Windows.Forms;
 [assembly: AssemblyTitle("Focus Planner")]
 [assembly: AssemblyProduct("Focus Planner")]
 [assembly: AssemblyDescription("Time blocks with focus sessions")]
-[assembly: AssemblyVersion("1.3.0.0")]
+[assembly: AssemblyVersion("1.4.0.0")]
 [assembly: TargetFramework(".NETFramework,Version=v4.8", FrameworkDisplayName = ".NET Framework 4.8")]
 
 namespace FocusPlanner
@@ -65,9 +65,13 @@ namespace FocusPlanner
                 if (engine.D.sound && !Aside) Chime.Play(engine.R.phase == "break");
                 if (engine.D.island) island.View.Alert();
             };
+            // A test copy leaves the user's browser alone.
+            var watch = new SiteWatch(() => engine.D.sites);
+            if (!Aside) watch.Start();
             var timer = new DispatcherTimer(DispatcherPriority.Normal) { Interval = TimeSpan.FromMilliseconds(500) };
             timer.Tick += delegate
             {
+                engine.Waste(watch.Site);
                 engine.Tick();
                 island.MakeRoom();
                 // The next tick comes just as the clock turns, so that every second looks equally long.
@@ -93,9 +97,13 @@ namespace FocusPlanner
         ContextMenu Menu()
         {
             var m = new ContextMenu();
-            m.Items.Add(U.Item("End the day…", EndDay));
+            bool left = Planner.Unfinished(engine.D, Clock.Today).Count > 0, resting = engine.R.phase == "break";
+            if (left || engine.R.phase != "idle" || engine.AnyPause)
+                m.Items.Add(U.Item(resting ? engine.R.hold ? "Don't pause after the break" : "Pause after the break" : engine.AnyPause ? "Resume" : "Pause", engine.Toggle));
+            if (left) m.Items.Add(U.Item("End the day…", EndDay));
+            if (m.Items.Count > 0) m.Items.Add(new Separator());
+            m.Items.Add(U.Item("Time wasted…", Sites));
             m.Items.Add(U.Item(engine.D.sound ? "Turn sound off" : "Turn sound on", ToggleSound));
-            m.Items.Add(new Separator());
             if (!engine.D.top) m.Items.Add(U.Item("Move to the top of the screen", Move));
             else if (IslandWindow.Room) m.Items.Add(U.Item("Move to the taskbar", Move));
             m.Items.Add(U.Item(engine.D.island ? "Hide Focus" : "Show Focus", ToggleIsland));
@@ -139,7 +147,7 @@ namespace FocusPlanner
         string TrayText()
         {
             var r = engine.R; var b = engine.Current;
-            string t = r.phase == "break" ? "Focus: break, " + Fmt.Clock(r.remaining) + " left" : r.phase == "focus" && b != null ? b.title + ", " + Fmt.Clock(r.remaining) + " left" : "Focus";
+            string t = engine.AnyPause ? "Focus: paused for " + Fmt.Timer(engine.PausedFor) : r.phase == "break" ? "Focus: break, " + Fmt.Clock(r.remaining) + " left" : r.phase == "focus" && b != null ? b.title + ", " + Fmt.Clock(r.remaining) + " left" : "Focus";
             return t.Length > 63 ? t.Substring(0, 60) + "..." : t;
         }
 
@@ -160,13 +168,17 @@ namespace FocusPlanner
             if (engine.D.island) { island.Show(); island.Place(); } else island.Hide();
         }
 
+        void Sites()
+        {
+            island.Activate();
+            island.View.Sites();
+            island.View.SetOpen(true, true);
+        }
+
         void EndDay()
         {
-            int open = 0;
-            foreach (var b in Planner.Tasks(engine.D, Clock.Today)) if (b.Open() && b.IsFocus()) open++;
-            string text = open == 0 ? "Every task is finished." : Fmt.Count(open, "unfinished task is", "unfinished tasks are") + " carried over, for you to plan again.";
             island.Activate();
-            island.View.Ask("End the day?", text, "End the day", engine.EndDay);
+            island.View.EndDay();
             island.View.SetOpen(true, true);
         }
 
